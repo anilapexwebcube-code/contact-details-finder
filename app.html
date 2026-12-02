@@ -118,6 +118,38 @@
             <path d="M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.389 5.389 0 0 1-4.4 2.26 5.403 5.403 0 0 1-3.14-9.8c-.44-.06-.9-.1-1.36-.1z"></path>
           </svg>
         </button>
+        <details class="tool-customize" id="customize-settings">
+          <summary class="customize-trigger" aria-label="Customize visible features">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="3"></circle>
+              <path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-1.7 2.94-.08-.02a1.7 1.7 0 0 0-1.74.56l-.05.07h-3.4l-.05-.07a1.7 1.7 0 0 0-1.74-.56l-.08.02-1.7-2.94.06-.06A1.7 1.7 0 0 0 9.6 15l-.09-.03v-3.4l.09-.03a1.7 1.7 0 0 0-.34-1.88L9.2 9.6l1.7-2.94.08.02a1.7 1.7 0 0 0 1.74-.56l.05-.07h3.4l.05.07a1.7 1.7 0 0 0 1.74.56l.08-.02 1.7 2.94-.06.06A1.7 1.7 0 0 0 19.4 12l.09.03v3.4z"></path>
+            </svg>
+            <span>Customize</span>
+          </summary>
+          <div class="customize-panel">
+            <strong>Show or hide features</strong>
+            <label><input type="checkbox" data-custom-setting="opportunity" checked> Guest-post opportunity finder</label>
+            <label><input type="checkbox" data-custom-setting="verify-mx" checked> Email-domain verification</label>
+            <label><input type="checkbox" data-custom-setting="sample" checked> Sample-domain buttons</label>
+            <label><input type="checkbox" data-custom-setting="upload" checked> Upload domains</label>
+            <label><input type="checkbox" data-custom-setting="clear-input" checked> Clear input button</label>
+            <label><input type="checkbox" data-custom-setting="clear-all" checked> Clear all button</label>
+            <label><input type="checkbox" data-custom-setting="exports" checked> Export buttons</label>
+            <label><input type="checkbox" data-custom-setting="retry" checked> Retry failed button</label>
+            <label><input type="checkbox" data-custom-setting="theme" checked> Theme toggle</label>
+            <label><input type="checkbox" data-custom-setting="email-actions" checked> Add/remove email and delete-row actions</label>
+            <strong class="customize-subhead">Table columns (screen only)</strong>
+            <label><input type="checkbox" data-custom-setting="column-form" checked> Contact form</label>
+            <label><input type="checkbox" data-custom-setting="column-social" checked> Social</label>
+            <label><input type="checkbox" data-custom-setting="column-phones" checked> Phones</label>
+            <label><input type="checkbox" data-custom-setting="column-whatsapp" checked> WhatsApp</label>
+            <label><input type="checkbox" data-custom-setting="column-contact-page" checked> Contact page</label>
+            <label><input type="checkbox" data-custom-setting="column-address" checked> Address</label>
+            <label><input type="checkbox" data-custom-setting="column-notes" checked> Notes</label>
+            <p>Table column settings affect only this view. Use Export columns to choose fields for files. Deleted results and removed emails stay hidden until reset.</p>
+            <button type="button" id="reset-result-edits" class="btn-ghost">Reset result edits</button>
+          </div>
+        </details>
       </div>
     </header>
 
@@ -195,17 +227,15 @@
             <span>Copy domains</span>
           </button>
           <button type="button" class="mini-btn" id="op-send" disabled>
-            <span>Use in Domain Finder</span>
+            <span>Use in Contact Finder</span>
           </button>
           <button type="button" class="btn-excel" id="op-export" disabled>
             <span>Export domains .xlsx</span>
           </button>
         </div>
-        <p class="opportunity-notice">Up to 100 queries per run (512 characters each); each selected SERP page returns up to 10 organic results (up to 100 per query). The tool searches sequentially, deduplicates domains, and stops at your unique-domain cap. If Google asks for verification, solve it in the active Google tab; discovery waits up to 5 minutes. Use Stop to cancel. Google may still limit results or require more verification.</p>
         <div class="opportunity-progress" role="progressbar" aria-label="Opportunity discovery progress" aria-valuemin="0" aria-valuemax="100">
           <i id="op-progress-fill"></i>
         </div>
-        <div class="opportunity-status" id="op-status" role="status" aria-live="polite">Ready. Load the suggested queries or paste one query per line.</div>
       </div>
       <div class="tw opportunity-table-wrap">
         <table class="opportunity-table">
@@ -457,6 +487,17 @@
               </svg>
             </div>
 
+            <div class="custom-dropdown-option" data-value="email" role="option" aria-selected="false">
+              <span class="filter-dot filter-dot-found"></span>
+              <div class="opt-meta">
+                <div class="opt-title">Email only</div>
+                <div class="opt-desc">Show domains with at least one email address</div>
+              </div>
+              <svg class="opt-check" viewBox="0 0 20 20" fill="currentColor">
+                <path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 01-1.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"></path>
+              </svg>
+            </div>
+
             <div class="custom-dropdown-option" data-value="Partial" role="option" aria-selected="false">
               <span class="filter-dot filter-dot-part"></span>
               <div class="opt-meta">
@@ -506,12 +547,29 @@
           <select id="f" class="visually-hidden" tabindex="-1" aria-hidden="true">
             <option value="all">All</option>
             <option value="Found">Found</option>
+            <option value="email">Email only</option>
             <option value="Partial">Partial</option>
             <option value="No contacts">No contacts</option>
             <option value="Unreachable">Unreachable</option>
             <option value="Stopped">Stopped</option>
           </select>
         </div>
+
+        <details class="data-filter-menu" id="data-filter-menu">
+          <summary id="data-filter-trigger-label">Filter rows</summary>
+          <div class="data-filter-panel">
+            <strong>Filter result rows</strong>
+            <p>Every selected item is required (AND). This controls which domains appear and export.</p>
+            <label><input type="checkbox" data-result-filter="email"> Email</label>
+            <label><input type="checkbox" data-result-filter="phone"> Phone</label>
+            <label><input type="checkbox" data-result-filter="whatsapp"> WhatsApp</label>
+            <label><input type="checkbox" data-result-filter="form"> Contact form</label>
+            <label><input type="checkbox" data-result-filter="social"> Social profile</label>
+            <label><input type="checkbox" data-result-filter="contact-page"> Contact page</label>
+            <label><input type="checkbox" data-result-filter="address"> Address</label>
+            <button type="button" id="clear-data-filters" class="btn-ghost">Clear filters</button>
+          </div>
+        </details>
 
         <!-- Live Scan Status Indicator -->
         <div class="status-indicator-pill" id="stat-pill">
@@ -531,6 +589,36 @@
             <span>Retry failed</span>
             <span class="retry-count" id="retry-count">0</span>
           </button>
+
+          <details class="data-filter-menu export-column-menu" id="export-column-menu">
+            <summary id="export-column-trigger">Export columns</summary>
+            <div class="data-filter-panel export-column-panel">
+              <strong>Select fields for CSV and XLSX</strong>
+              <p>Optional fields start unchecked. Domain is always included.</p>
+              <label><input type="checkbox" data-export-column="domain" checked disabled> Domain (required)</label>
+              <label><input type="checkbox" data-export-column="status"> Status</label>
+              <label><input type="checkbox" data-export-column="best-email"> Best email</label>
+              <label><input type="checkbox" data-export-column="emails"> Emails</label>
+              <label><input type="checkbox" data-export-column="keyword-emails"> Keyword-matched emails</label>
+              <label><input type="checkbox" data-export-column="keyword-evidence"> Keyword evidence</label>
+              <label><input type="checkbox" data-export-column="email-labels"> Email labels</label>
+              <label><input type="checkbox" data-export-column="phones"> Phones</label>
+              <label><input type="checkbox" data-export-column="whatsapp"> WhatsApp</label>
+              <label><input type="checkbox" data-export-column="low-emails"> Other emails (low confidence)</label>
+              <label><input type="checkbox" data-export-column="low-phones"> Other phones (low confidence)</label>
+              <label><input type="checkbox" data-export-column="social"> Social profiles</label>
+              <label><input type="checkbox" data-export-column="contact-page"> Contact page</label>
+              <label><input type="checkbox" data-export-column="contact-form"> Contact form</label>
+              <label><input type="checkbox" data-export-column="contact-form-link"> Contact form link</label>
+              <label><input type="checkbox" data-export-column="address"> Address</label>
+              <label><input type="checkbox" data-export-column="notes"> Notes</label>
+              <label><input type="checkbox" data-export-column="pages"> Pages scanned</label>
+              <div class="export-column-actions">
+                <button type="button" id="export-columns-clear" class="btn-ghost">Clear optional</button>
+                <button type="button" id="export-columns-all" class="btn-ghost">Select all</button>
+              </div>
+            </div>
+          </details>
 
           <button id="csv" disabled title="Export all scanned results to CSV">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -561,16 +649,16 @@
         <table>
           <thead>
             <tr>
-              <th>Domain</th>
-              <th>Status</th>
-              <th>Emails</th>
-              <th>Contact Form</th>
-              <th>Social</th>
-              <th>Phones</th>
-              <th>WhatsApp</th>
-              <th>Contact Page</th>
-              <th>Address</th>
-              <th>Notes</th>
+              <th data-column="domain">Domain</th>
+              <th data-column="status">Status</th>
+              <th data-column="emails">Emails</th>
+              <th data-column="form">Contact Form</th>
+              <th data-column="social">Social</th>
+              <th data-column="phones">Phones</th>
+              <th data-column="whatsapp">WhatsApp</th>
+              <th data-column="contact-page">Contact Page</th>
+              <th data-column="address">Address</th>
+              <th data-column="notes">Notes</th>
             </tr>
           </thead>
           <tbody id="rows"></tbody>
@@ -600,6 +688,35 @@
   </div>
 
   <p style="margin:18px auto 26px;max-width:720px;text-align:center;font-size:11.5px;opacity:.65">Usage counts (a scan ran, how many domains - never the domains or the contacts found) are shared with Vefogix Studio, with your Chrome profile's email, so your team sees who uses the tool.</p>
+
+  <dialog id="manual-email-dialog" class="manual-email-dialog">
+    <form id="manual-email-form">
+      <h2>Add contact email</h2>
+      <p id="manual-email-domain"></p>
+      <label for="manual-email">Email address</label>
+      <input id="manual-email" name="email" type="email" maxlength="254" required autocomplete="email">
+      <label for="manual-email-source">Source page URL <span>(optional)</span></label>
+      <input id="manual-email-source" name="sourceUrl" type="url" placeholder="https://example.com/contact">
+      <div class="manual-email-actions">
+        <button type="button" id="manual-email-cancel" class="btn-ghost">Cancel</button>
+        <button type="submit" class="btn-primary">Add email</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="confirm-dialog" class="confirm-dialog" aria-labelledby="confirm-title" aria-describedby="confirm-message">
+    <form method="dialog" class="confirm-dialog-form">
+      <div class="confirm-dialog-icon" aria-hidden="true">!</div>
+      <div class="confirm-dialog-copy">
+        <h2 id="confirm-title">Confirm action</h2>
+        <p id="confirm-message"></p>
+      </div>
+      <div class="confirm-dialog-actions">
+        <button type="submit" value="cancel" id="confirm-cancel" class="btn-ghost">Cancel</button>
+        <button type="submit" value="confirm" id="confirm-action" class="btn-danger">Remove</button>
+      </div>
+    </form>
+  </dialog>
 
   <!-- Toast Notification Pill -->
   <div id="toast" role="status" aria-live="polite">

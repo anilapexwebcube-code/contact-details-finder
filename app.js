@@ -42,10 +42,234 @@ const SOCL = {
 const norm = s => s.trim().toLowerCase().replace(/^[a-z]+:\/\//, '').replace(/^www\./, '').split(/[\/?#\s,;]/)[0];
 const has = x => x && x.status === 'Found';
 const isHttp = u => /^https?:\/\//i.test(u || '');
+const RESULT_EDITS_KEY = 'cdf_result_edits_v1';
+const CUSTOMIZATION_KEY = 'cdf_customization_v1';
+const EXPORT_COLUMNS_KEY = 'cdf_export_columns_v1';
+let userEdits = loadResultEdits();
+let activeDataFilters = [];
+let effectiveCache = new WeakMap();
+const EXPORT_COLUMN_FIELDS = {
+  domain: ['Domain'],
+  status: ['Status'],
+  'best-email': ['Best email'],
+  emails: ['Emails'],
+  'keyword-emails': ['Guest-post keyword-matched emails'],
+  'keyword-evidence': ['Guest-post keyword evidence'],
+  'email-labels': ['Email labels'],
+  phones: ['Phones'],
+  whatsapp: ['WhatsApp'],
+  'low-emails': ['Other emails (low confidence)'],
+  'low-phones': ['Other phones (low confidence)'],
+  social: ['Facebook', 'Instagram', 'LinkedIn', 'Twitter/X', 'YouTube', 'TikTok', 'Telegram', 'Pinterest', 'Threads'],
+  'contact-page': ['Contact page'],
+  'contact-form': ['Contact form'],
+  'contact-form-link': ['Contact form link'],
+  address: ['Address'],
+  notes: ['Notes'],
+  pages: ['Pages scanned']
+};
+const EXPORT_COLUMN_DEFAULTS = Object.keys(EXPORT_COLUMN_FIELDS).reduce((defaults, key) => {
+  defaults[key] = key === 'domain';
+  return defaults;
+}, {});
+let exportColumns = loadExportColumns();
+const CUSTOMIZATION_DEFAULTS = {
+  opportunity: true, 'verify-mx': true, sample: true, upload: true, 'clear-input': true,
+  'clear-all': true, exports: true, retry: true, theme: true, 'email-actions': true,
+  'column-form': true, 'column-social': true,
+  'column-phones': true, 'column-whatsapp': true, 'column-contact-page': true, 'column-address': true,
+  'column-notes': true
+};
+let customization = loadCustomization();
 const blank = (d, status) => ({
   domain: d, status, emails: [], emailsLow: [], phones: [], phonesLow: [], whatsapp: [], contactPage: '', formStatus: '', formUrl: '', formNote: '', address: '', notes: '', pages: 0,
   facebook: '', instagram: '', linkedin: '', twitter: '', youtube: '', tiktok: '', telegram: '', pinterest: '', threads: ''
 });
+
+function loadResultEdits() {
+  let saved;
+  try {
+    saved = localStorage.getItem(RESULT_EDITS_KEY);
+  } catch (error) {
+    setTimeout(() => toast('Could not access saved result edits: ' + error.message, true), 0);
+    return {};
+  }
+  if (!saved) return {};
+  try {
+    const parsed = JSON.parse(saved);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Invalid saved edit data');
+    Object.keys(parsed).forEach(domain => {
+      const edit = parsed[domain];
+      if (!edit || typeof edit !== 'object' || Array.isArray(edit) ||
+        (edit.removedEmails !== undefined && !Array.isArray(edit.removedEmails)) ||
+        (edit.addedEmails !== undefined && !Array.isArray(edit.addedEmails))) {
+        throw new Error('Invalid saved edit data for ' + domain);
+      }
+      if ((edit.removedEmails || []).some(email => typeof email !== 'string') ||
+        (edit.addedEmails || []).some(entry => typeof entry !== 'string' &&
+          (!entry || typeof entry !== 'object' || typeof entry.email !== 'string' ||
+            (entry.sourceUrl !== undefined && typeof entry.sourceUrl !== 'string')))) {
+        throw new Error('Invalid saved email edit for ' + domain);
+      }
+    });
+    return parsed;
+  } catch (error) {
+    setTimeout(() => toast('Saved result edits could not be read: ' + error.message, true), 0);
+    return {};
+  }
+}
+
+function saveResultEdits(next) {
+  try {
+    localStorage.setItem(RESULT_EDITS_KEY, JSON.stringify(next));
+  } catch (error) {
+    toast('Could not save result edit: ' + error.message, true);
+    return false;
+  }
+  userEdits = next;
+  effectiveCache = new WeakMap();
+  return true;
+}
+
+function loadExportColumns() {
+  try {
+    const saved = localStorage.getItem(EXPORT_COLUMNS_KEY);
+    if (!saved) return Object.assign({}, EXPORT_COLUMN_DEFAULTS);
+    const parsed = JSON.parse(saved);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Invalid export-column settings');
+    const columns = Object.assign({}, EXPORT_COLUMN_DEFAULTS);
+    Object.keys(columns).forEach(key => {
+      if (typeof parsed[key] === 'boolean') columns[key] = parsed[key];
+    });
+    columns.domain = true;
+    return columns;
+  } catch (error) {
+    setTimeout(() => toast('Saved export-column settings could not be read: ' + error.message, true), 0);
+    return Object.assign({}, EXPORT_COLUMN_DEFAULTS);
+  }
+}
+
+function saveExportColumns(next) {
+  const columns = Object.assign({}, next, { domain: true });
+  try {
+    localStorage.setItem(EXPORT_COLUMNS_KEY, JSON.stringify(columns));
+  } catch (error) {
+    toast('Could not save export-column settings: ' + error.message, true);
+    return false;
+  }
+  exportColumns = columns;
+  updateExportColumnLabel();
+  return true;
+}
+
+function updateExportColumnLabel() {
+  const selected = Object.keys(EXPORT_COLUMN_FIELDS).filter(key => exportColumns[key] !== false).length;
+  const total = Object.keys(EXPORT_COLUMN_FIELDS).length;
+  $('export-column-trigger').textContent = selected === total ? 'Export columns (all)' : `Export columns (${selected}/${total})`;
+}
+
+function loadCustomization() {
+  try {
+    const saved = localStorage.getItem(CUSTOMIZATION_KEY);
+    if (!saved) return Object.assign({}, CUSTOMIZATION_DEFAULTS);
+    const parsed = JSON.parse(saved);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Invalid customization settings');
+    return Object.assign({}, CUSTOMIZATION_DEFAULTS, parsed);
+  } catch (error) {
+    setTimeout(() => toast('Saved customization settings could not be read: ' + error.message, true), 0);
+    return Object.assign({}, CUSTOMIZATION_DEFAULTS);
+  }
+}
+
+function applyCustomization() {
+  const root = document.documentElement;
+  Object.keys(CUSTOMIZATION_DEFAULTS).forEach(key => {
+    const enabled = customization[key] !== false;
+    const className = key.indexOf('column-') === 0
+      ? 'hide-' + key
+      : 'hide-feature-' + key;
+    root.classList.toggle(className, !enabled);
+    const input = document.querySelector(`[data-custom-setting="${key}"]`);
+    if (input) input.checked = enabled;
+  });
+  if (customization.opportunity === false && document.querySelector('[data-tool-panel="opportunities"]:not(.tool-panel-hidden)')) {
+    selectTool('domains');
+  }
+}
+
+function saveCustomization(key, enabled) {
+  const next = Object.assign({}, customization, { [key]: enabled });
+  try {
+    localStorage.setItem(CUSTOMIZATION_KEY, JSON.stringify(next));
+  } catch (error) {
+    toast('Could not save customization: ' + error.message, true);
+    return false;
+  }
+  customization = next;
+  applyCustomization();
+  return true;
+}
+
+function resultEditFor(domain) {
+  return userEdits[norm(domain)] || {};
+}
+
+function effectiveResult(raw) {
+  if (!raw) return null;
+  const cached = effectiveCache.get(raw);
+  if (cached) return cached;
+  const r = Object.assign({}, raw);
+  ['emails', 'emailsLow', 'phones', 'phonesLow', 'whatsapp', 'keywordEmails', 'noMx'].forEach(key => {
+    r[key] = Array.isArray(raw[key]) ? raw[key].slice() : [];
+  });
+  ['emailLabels', 'emailRank', 'emailEvidence', 'keywordEmailEvidence', 'sources'].forEach(key => {
+    r[key] = Object.assign({}, raw[key] || {});
+  });
+  const edit = resultEditFor(raw.domain);
+  r.deleted = !!edit.deleted;
+  const removed = new Set((edit.removedEmails || []).map(email => String(email).toLowerCase()));
+  r.emails = r.emails.filter(email => !removed.has(email.toLowerCase()));
+  r.emailsLow = r.emailsLow.filter(email => !removed.has(email.toLowerCase()));
+  [r.emailLabels, r.emailRank, r.emailEvidence, r.keywordEmailEvidence, r.sources].forEach(map => {
+    Object.keys(map).forEach(key => {
+      if (removed.has(key.toLowerCase().replace(/^email\|/, ''))) delete map[key];
+    });
+  });
+  r.keywordEmails = r.keywordEmails.filter(email => !removed.has(email.toLowerCase()));
+
+  r.manualEmails = [];
+  (edit.addedEmails || []).forEach(entry => {
+    const email = typeof entry === 'string' ? entry : entry && typeof entry.email === 'string' ? entry.email : '';
+    if (!email || removed.has(email.toLowerCase())) return;
+    const existing = r.emails.concat(r.emailsLow).some(value => value.toLowerCase() === email.toLowerCase());
+    if (existing) return;
+    const sourceUrl = typeof entry === 'string' || !entry ? '' : (entry.sourceUrl || '');
+    r.emails.push(email);
+    r.manualEmails.push(email);
+    r.emailLabels[email] = 'Manually added by user';
+    r.emailEvidence[email] = sourceUrl ? [{ url: sourceUrl, kinds: ['Manually added by user'] }] : [];
+    r.sources['email|' + email] = sourceUrl ? [sourceUrl] : [];
+  });
+
+  if (!['Unreachable', 'Stopped', 'Queued', 'Scanning'].includes(r.status)) r.status = CDF.statusOf(r);
+  if (!r.emails.concat(r.emailsLow).includes(r.bestEmail)) {
+    const ranked = r.emails.concat(r.emailsLow).find(email => r.emailRank[email]);
+    r.bestEmail = ranked || r.emails[0] || r.emailsLow[0] || '';
+  }
+  effectiveCache.set(raw, r);
+  return r;
+}
+
+function updateDomainEdit(domain, update) {
+  const next = JSON.parse(JSON.stringify(userEdits));
+  const key = norm(domain);
+  const edit = next[key] || { removedEmails: [], addedEmails: [] };
+  update(edit);
+  edit.removedEmails = [...new Set((edit.removedEmails || []).map(email => String(email).toLowerCase()))];
+  if (!edit.removedEmails.length && !(edit.addedEmails || []).length && !edit.deleted) delete next[key];
+  else next[key] = edit;
+  return saveResultEdits(next);
+}
 
 // ---- Crash-safe progress (IndexedDB) ----
 // Keeps the last run: 'meta' has { id, domains, mode, pageKeywords, startedAt }, 'results' has finished rows keyed by list index.
@@ -200,6 +424,21 @@ function lowEmailNote(r, email) {
   return notes.join(' · ');
 }
 
+function makeRemoveIcon() {
+  const namespace = 'http://www.w3.org/2000/svg';
+  const svg = document.createElementNS(namespace, 'svg');
+  svg.setAttribute('viewBox', '0 0 16 16');
+  svg.setAttribute('aria-hidden', 'true');
+  const path = document.createElementNS(namespace, 'path');
+  path.setAttribute('d', 'M4 4l8 8M12 4 4 12');
+  path.setAttribute('fill', 'none');
+  path.setAttribute('stroke', 'currentColor');
+  path.setAttribute('stroke-width', '1.8');
+  path.setAttribute('stroke-linecap', 'round');
+  svg.appendChild(path);
+  return svg;
+}
+
 function emailChips(td, r) {
   td.textContent = '';
   const add = (email, low) => {
@@ -218,7 +457,17 @@ function emailChips(td, r) {
     info.type = 'button';
     info.className = 'info-btn';
     info.textContent = '?';
+    info.setAttribute('aria-label', 'Why this email? Show details for ' + email);
     line.appendChild(info);
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'email-edit-btn remove-email-btn';
+    remove.dataset.email = email;
+    remove.appendChild(makeRemoveIcon());
+    remove.disabled = domainRunning;
+    remove.title = 'Remove this email from results';
+    remove.setAttribute('aria-label', 'Remove ' + email);
+    line.appendChild(remove);
     item.appendChild(line);
     const label = document.createElement('span');
     label.className = 'email-label';
@@ -228,6 +477,13 @@ function emailChips(td, r) {
   };
   (r.emails || []).forEach(email => add(email, false));
   (r.emailsLow || []).forEach(email => add(email, true));
+  const addEmail = document.createElement('button');
+  addEmail.type = 'button';
+  addEmail.className = 'email-edit-btn add-email-btn';
+  addEmail.textContent = '+ Add email';
+  addEmail.disabled = domainRunning;
+  addEmail.title = 'Add a contact email you found manually';
+  td.appendChild(addEmail);
 }
 
 // Glowing status badges
@@ -468,6 +724,9 @@ function renderForm(td, r) {
 }
 
 function fill(tr, r) {
+  r = effectiveResult(r);
+  if (!r) return;
+  tr._result = r;
   pill(tr.cells[1], r.status);
   emailChips(tr.cells[2], r);
   markEmailPriority(tr.cells[2], r);
@@ -502,19 +761,42 @@ function fill(tr, r) {
   attachEmailInfo(tr, r);
   tr.dataset.s = r.status;
   tr._text = tr.textContent.toLowerCase();
+  const deleteRow = tr.cells[0].querySelector('.delete-row-btn');
+  if (deleteRow) deleteRow.hidden = r.deleted || r.emails.length > 0 || r.emailsLow.length > 0;
   applyFilter(tr, $('q').value.toLowerCase().trim(), $('f').value); // only this row, not the whole table
 }
 
+function hasData(r, filter) {
+  if (!r) return false;
+  if (filter === 'email') return (r.emails || []).length + (r.emailsLow || []).length > 0;
+  if (filter === 'phone') return (r.phones || []).length + (r.phonesLow || []).length > 0;
+  if (filter === 'whatsapp') return (r.whatsapp || []).length > 0;
+  if (filter === 'form') return r.formStatus === 'Yes' || r.formStatus === 'Likely';
+  if (filter === 'social') return Object.keys(SOCL).some(key => isHttp(r[key]));
+  if (filter === 'contact-page') return isHttp(r.contactPage);
+  if (filter === 'address') return !!(r.address || '').trim();
+  return false;
+}
+
+function selectedDataFilters() {
+  return activeDataFilters;
+}
+
 function applyFilter(tr, q, f) {
-  const matchStatus = (f === 'all' || tr.dataset.s === f);
+  const r = tr._result;
+  const matchStatus = f === 'all' || (f === 'email' ? hasData(r, 'email') : tr.dataset.s === f);
+  const matchData = selectedDataFilters().every(filter => hasData(r, filter));
   const matchQuery = !q || (tr._text || tr.textContent.toLowerCase()).includes(q);
-  tr.hidden = !(matchStatus && matchQuery);
+  tr.hidden = !!(r && r.deleted) || !(matchStatus && matchData && matchQuery);
 }
 
 function filt() {
   const q = $('q').value.toLowerCase().trim();
   const f = $('f').value;
   [...$('rows').rows].forEach(tr => applyFilter(tr, q, f));
+  const selected = selectedDataFilters().length;
+  $('data-filter-trigger-label').textContent = selected ? `Filter rows (${selected})` : 'Filter rows';
+  updateExportButtons();
 
   // Toggle search clear button
   const qClear = $('q-clear');
@@ -525,7 +807,7 @@ function filt() {
 }
 
 function stats() {
-  const rs = results.filter(Boolean);
+  const rs = results.filter(Boolean).map(effectiveResult).filter(r => !r.deleted);
   $('s-done').textContent = rs.length;
   $('s-found').textContent = rs.filter(has).length;
   $('s-mail').textContent = rs.reduce((n, r) => n + r.emails.length, 0);
@@ -534,14 +816,30 @@ function stats() {
 }
 
 // Rows a retry should pick up: never reached the site, or cut off by Stop / a closed tab
-const failedIdx = () => (cur ? cur.rows.reduce((a, tr, k) => (tr.dataset.s === 'Unreachable' || tr.dataset.s === 'Stopped' ? a.concat(k) : a), []) : []);
+const failedIdx = () => (cur ? cur.rows.reduce((a, tr, k) => (!resultEditFor(cur.domains[k]).deleted && (tr.dataset.s === 'Unreachable' || tr.dataset.s === 'Stopped') ? a.concat(k) : a), []) : []);
+
+function visibleResults() {
+  return results.reduce((list, raw, k) => {
+    const row = cur && cur.rows[k];
+    if (!raw || (row && row.hidden)) return list;
+    const r = effectiveResult(raw);
+    if (!r.deleted) list.push(r);
+    return list;
+  }, []);
+}
+
+function updateExportButtons() {
+  const disabled = domainRunning || !visibleResults().length;
+  if ($('dl')) $('dl').disabled = disabled;
+  if ($('csv')) $('csv').disabled = disabled;
+}
 
 function setRunning(on) {
   domainRunning = on;
   $('start').disabled = on || opportunityRunning;
   $('stop').disabled = !on;
   $('mx-toggle').disabled = on || opportunityRunning; // read once when a run starts
-  $('dl').disabled = $('csv').disabled = on || !results.some(Boolean);
+  updateExportButtons();
   $('op-start').disabled = on || opportunityRunning;
   $('op-stop').disabled = !opportunityRunning;
   $('op-queries').disabled = on || opportunityRunning;
@@ -553,6 +851,8 @@ function setRunning(on) {
   $('retry').disabled = on || opportunityRunning;
   $('resume').disabled = on || opportunityRunning;
   $('discard').disabled = on || opportunityRunning;
+  $('reset-result-edits').disabled = on || opportunityRunning;
+  document.querySelectorAll('.email-edit-btn').forEach(button => { button.disabled = on || opportunityRunning; });
 
   const n = on ? 0 : failedIdx().length;
   $('retry').hidden = !n;
@@ -588,8 +888,11 @@ function buildRows(list, init) {
   const rows = list.map(d => {
     const tr = document.createElement('tr');
     tr.innerHTML = '<td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td>';
+    ['domain', 'status', 'emails', 'form', 'social', 'phones', 'whatsapp', 'contact-page', 'address', 'notes'].forEach((name, index) => {
+      tr.cells[index].dataset.column = name;
+    });
 
-    // Domain cell with favicon and external link (favicons load lazily, so 5,000 rows don't fire 5,000 requests)
+    // Favicons load lazily, so 5,000 rows don't fire 5,000 requests.
     const domainWrap = document.createElement('div');
     domainWrap.className = 'domain-cell';
     const img = document.createElement('img');
@@ -599,18 +902,22 @@ function buildRows(list, init) {
     img.decoding = 'async';
     img.addEventListener('error', () => { img.style.display = 'none'; });
     img.src = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(d)}&sz=32`;
-    const name = document.createElement('span');
+    const name = document.createElement('a');
     name.className = 'domain-name';
+    name.href = 'https://' + d;
+    name.target = '_blank';
+    name.rel = 'noopener noreferrer';
     name.textContent = d;
     name.title = d;
-    const ext = document.createElement('a');
-    ext.href = 'https://' + d;
-    ext.target = '_blank';
-    ext.rel = 'noopener noreferrer';
-    ext.className = 'domain-ext-btn';
-    ext.title = 'Open website';
-    ext.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line></svg>';
-    domainWrap.append(img, name, ext);
+    const deleteRow = document.createElement('button');
+    deleteRow.type = 'button';
+    deleteRow.className = 'email-edit-btn delete-row-btn';
+    deleteRow.appendChild(makeRemoveIcon());
+    deleteRow.title = 'Remove this domain result';
+    deleteRow.setAttribute('aria-label', 'Remove result for ' + d);
+    deleteRow.hidden = true;
+    deleteRow.disabled = domainRunning;
+    domainWrap.append(img, name, deleteRow);
     tr.cells[0].appendChild(domainWrap);
     tr.dataset.s = 'Queued';
     pill(tr.cells[1], 'Queued');
@@ -770,7 +1077,7 @@ function sheet(forCsv = false) {
   // Excel runs cells starting with = + - @ as formulas when it opens a CSV ("+91 98765..." -> #NAME?).
   // A leading tab keeps them as text; .xlsx stores typed strings, so it needs no guard.
   const safe = v => (forCsv && typeof v === 'string' && /^[=+\-@]/.test(v) ? '\t' + v : v);
-  const rs = results.filter(Boolean).map(r => {
+  const rs = visibleResults().map(r => {
     const row = {
       Domain: r.domain,
       Status: r.status,
@@ -808,6 +1115,11 @@ function sheet(forCsv = false) {
       Notes: r.notes,
       'Pages scanned': r.pages
     };
+    Object.keys(EXPORT_COLUMN_FIELDS).forEach(key => {
+      if (exportColumns[key] === false) {
+        EXPORT_COLUMN_FIELDS[key].forEach(field => { delete row[field]; });
+      }
+    });
     for (const k in row) row[k] = safe(row[k]);
     return row;
   });
@@ -909,6 +1221,211 @@ function setupCustomSelects() {
       });
     }
   });
+}
+
+let pendingEmailDomain = '';
+
+function refreshResultRow(index) {
+  if (!cur || !results[index]) return;
+  fill(cur.rows[index], results[index]);
+  stats();
+  filt();
+}
+
+function openManualEmailDialog(domain) {
+  pendingEmailDomain = domain;
+  $('manual-email-domain').textContent = domain;
+  $('manual-email').value = '';
+  $('manual-email-source').value = '';
+  $('manual-email-dialog').showModal();
+  $('manual-email').focus();
+}
+
+function showConfirmation(title, message, actionLabel) {
+  const dialog = $('confirm-dialog');
+  $('confirm-title').textContent = title;
+  $('confirm-message').textContent = message;
+  $('confirm-action').textContent = actionLabel;
+  dialog.returnValue = '';
+
+  return new Promise(resolve => {
+    const closeOnBackdrop = event => {
+      if (event.target === dialog) dialog.close('cancel');
+    };
+    const onClose = () => {
+      dialog.removeEventListener('click', closeOnBackdrop);
+      resolve(dialog.returnValue === 'confirm');
+    };
+    dialog.addEventListener('click', closeOnBackdrop);
+    dialog.addEventListener('close', onClose, { once: true });
+    dialog.showModal();
+    $('confirm-cancel').focus();
+  });
+}
+
+function initResultEditing() {
+  $('manual-email-dialog').addEventListener('click', event => {
+    if (event.target === $('manual-email-dialog')) $('manual-email-dialog').close();
+  });
+  document.addEventListener('click', async event => {
+    const target = event.target;
+    if (!target || !target.closest) return;
+    const addButton = target.closest('.add-email-btn');
+    const removeButton = target.closest('.remove-email-btn');
+    const deleteRowButton = target.closest('.delete-row-btn');
+    if (!addButton && !removeButton && !deleteRowButton) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (domainRunning || !cur) return;
+    const row = target.closest('tr');
+    const index = row ? cur.rows.indexOf(row) : -1;
+    if (index < 0) return;
+    const domain = cur.domains[index];
+
+    if (addButton) {
+      openManualEmailDialog(domain);
+      return;
+    }
+    if (removeButton) {
+      const email = removeButton.dataset.email;
+      if (!await showConfirmation('Remove email?', `Remove ${email} from ${domain}? This email will stay removed from future scans until result edits are reset.`, 'Remove email')) return;
+      const saved = updateDomainEdit(domain, edit => {
+        edit.removedEmails = (edit.removedEmails || []).concat(email.toLowerCase());
+        edit.addedEmails = (edit.addedEmails || []).filter(entry => {
+          const value = typeof entry === 'string' ? entry : entry.email;
+          return value.toLowerCase() !== email.toLowerCase();
+        });
+      });
+      if (saved) {
+        refreshResultRow(index);
+        toast('Email removed; it will stay removed until result edits are reset');
+      }
+      return;
+    }
+    if (deleteRowButton) {
+      if (!await showConfirmation('Remove domain result?', `Remove ${domain} from the results and exports? It will stay hidden from future scans until result edits are reset.`, 'Remove result')) return;
+      const saved = updateDomainEdit(domain, edit => { edit.deleted = true; });
+      if (saved) {
+        refreshResultRow(index);
+        toast('Domain result removed; it will stay hidden until result edits are reset');
+      }
+    }
+  });
+
+  $('manual-email-cancel').onclick = () => $('manual-email-dialog').close();
+  $('manual-email-form').addEventListener('submit', event => {
+    event.preventDefault();
+    const email = $('manual-email').value.trim();
+    const sourceInput = $('manual-email-source');
+    let sourceUrl = sourceInput.value.trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+      toast('Enter a valid email address', true);
+      $('manual-email').focus();
+      return;
+    }
+    if (sourceUrl) {
+      try {
+        const parsed = new URL(sourceUrl);
+        if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || parsed.username || parsed.password) {
+          throw new Error('Use a public HTTP or HTTPS page URL');
+        }
+        sourceUrl = parsed.href;
+      } catch (error) {
+        toast('Source URL must be a valid HTTP or HTTPS URL', true);
+        sourceInput.focus();
+        return;
+      }
+    }
+    const index = cur ? cur.domains.findIndex(domain => norm(domain) === norm(pendingEmailDomain)) : -1;
+    if (index < 0 || !results[index]) {
+      toast('This scan result is no longer available', true);
+      $('manual-email-dialog').close();
+      return;
+    }
+    const current = effectiveResult(results[index]);
+    if (current.emails.concat(current.emailsLow).some(value => value.toLowerCase() === email.toLowerCase())) {
+      toast('That email is already in this result', true);
+      return;
+    }
+    const saved = updateDomainEdit(pendingEmailDomain, edit => {
+      edit.removedEmails = (edit.removedEmails || []).filter(value => value !== email.toLowerCase());
+      edit.addedEmails = (edit.addedEmails || []).filter(entry => {
+        const value = typeof entry === 'string' ? entry : entry.email;
+        return value.toLowerCase() !== email.toLowerCase();
+      }).concat({ email, sourceUrl });
+    });
+    if (!saved) return;
+    $('manual-email-dialog').close();
+    refreshResultRow(index);
+    toast('Manual email added; it will stay until result edits are reset');
+  });
+}
+
+function setupPopoverDismissal() {
+  const menus = document.querySelectorAll('#customize-settings, #data-filter-menu, #export-column-menu');
+  document.addEventListener('click', event => {
+    menus.forEach(menu => {
+      if (menu.open && !menu.contains(event.target)) menu.open = false;
+    });
+  });
+  document.addEventListener('keydown', event => {
+    if (event.key === 'Escape') menus.forEach(menu => { menu.open = false; });
+  });
+}
+
+function initExportColumnSettings() {
+  const inputs = document.querySelectorAll('[data-export-column]');
+  inputs.forEach(input => {
+    const key = input.dataset.exportColumn;
+    input.checked = key === 'domain' || exportColumns[key] !== false;
+    input.addEventListener('change', () => {
+      const next = Object.assign({}, exportColumns, { [key]: input.checked });
+      if (!saveExportColumns(next)) input.checked = key === 'domain' || exportColumns[key] !== false;
+    });
+  });
+  const setOptionalColumns = enabled => {
+    const next = Object.assign({}, exportColumns);
+    Object.keys(next).forEach(key => { next[key] = key === 'domain' || enabled; });
+    if (saveExportColumns(next)) inputs.forEach(input => { input.checked = next[input.dataset.exportColumn]; });
+  };
+  $('export-columns-clear').onclick = () => setOptionalColumns(false);
+  $('export-columns-all').onclick = () => setOptionalColumns(true);
+  updateExportColumnLabel();
+}
+
+function initCustomization() {
+  applyCustomization();
+  $('customize-settings').addEventListener('change', event => {
+    const input = event.target.closest('[data-custom-setting]');
+    if (!input) return;
+    if (!saveCustomization(input.dataset.customSetting, input.checked)) input.checked = customization[input.dataset.customSetting] !== false;
+  });
+  $('clear-data-filters').onclick = () => {
+    document.querySelectorAll('[data-result-filter]').forEach(input => { input.checked = false; });
+    activeDataFilters = [];
+    filt();
+  };
+  document.querySelectorAll('[data-result-filter]').forEach(input => {
+    input.addEventListener('change', () => {
+      activeDataFilters = [...document.querySelectorAll('[data-result-filter]:checked')].map(item => item.dataset.resultFilter);
+      filt();
+    });
+  });
+  $('reset-result-edits').onclick = () => {
+    if (domainRunning) return;
+    if (!Object.keys(userEdits).length) {
+      toast('There are no saved result edits to reset');
+      return;
+    }
+    showConfirmation('Reset result edits?', 'This restores deleted domain results and emails removed by you, and removes manually added emails. This cannot be undone.', 'Reset edits')
+      .then(confirmed => {
+        if (!confirmed || !saveResultEdits({})) return;
+        if (cur) results.forEach((result, index) => { if (result) fill(cur.rows[index], result); });
+        stats();
+        filt();
+        toast('Result edits reset');
+      });
+  };
 }
 
 // ---- Theme Switcher ----
@@ -1569,6 +2086,10 @@ window.addEventListener('DOMContentLoaded', () => {
   selectTool('domains');
   setupCustomSelects();
   initTheme();
+  setupPopoverDismissal();
+  initExportColumnSettings();
+  initCustomization();
+  initResultEditing();
   initVersion();
   initMxToggle();
   $('contact-keywords').value = DEFAULT_CONTACT_KEYWORDS.join('\n');
@@ -1594,7 +2115,7 @@ window.addEventListener('DOMContentLoaded', () => {
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, sheet(), 'Contacts');
     XLSX.writeFile(wb, 'contacts_' + stamp() + '.xlsx');
-    VefogixUsage.track('export-xlsx', results.filter(Boolean).length);
+    VefogixUsage.track('export-xlsx', visibleResults().length);
     toast('Downloaded contacts.xlsx');
   };
 
@@ -1603,7 +2124,7 @@ window.addEventListener('DOMContentLoaded', () => {
     a.href = URL.createObjectURL(new Blob(['\ufeff' + XLSX.utils.sheet_to_csv(sheet(true))], { type: 'text/csv' }));
     a.download = 'contacts_' + stamp() + '.csv';
     a.click();
-    VefogixUsage.track('export-csv', results.filter(Boolean).length);
+    VefogixUsage.track('export-csv', visibleResults().length);
     toast('Downloaded contacts.csv');
   };
 
@@ -1653,6 +2174,7 @@ window.addEventListener('DOMContentLoaded', () => {
 
   $('q').oninput = filt;
   $('f').onchange = filt;
+  updateExportButtons();
 
   // Search clear button
   const qClear = $('q-clear');
