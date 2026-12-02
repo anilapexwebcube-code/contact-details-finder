@@ -146,7 +146,7 @@
             <label><input type="checkbox" data-custom-setting="column-contact-page" checked> Contact page</label>
             <label><input type="checkbox" data-custom-setting="column-address" checked> Address</label>
             <label><input type="checkbox" data-custom-setting="column-notes" checked> Notes</label>
-            <p>Table column settings affect only this view. Use Export columns to choose fields for files. Deleted results and removed emails stay hidden until reset.</p>
+            <strong class="customize-subhead"></strong>
             <button type="button" id="reset-result-edits" class="btn-ghost">Reset result edits</button>
           </div>
         </details>
@@ -235,6 +235,9 @@
         </div>
         <div class="opportunity-progress" role="progressbar" aria-label="Opportunity discovery progress" aria-valuemin="0" aria-valuemax="100">
           <i id="op-progress-fill"></i>
+        </div>
+        <div class="opportunity-status" id="op-status" role="status" aria-live="polite">
+          Ready. Load the suggested queries or paste one query per line.
         </div>
       </div>
       <div class="tw opportunity-table-wrap">

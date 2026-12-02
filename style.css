@@ -99,14 +99,14 @@ html[data-theme="light"] {
   --surface-overlay: rgba(255, 255, 255, 0.98);
   --surface-input: rgba(248, 250, 252, 0.85);
 
-  --border-subtle: rgba(15, 23, 42, 0.08);
-  --border-medium: rgba(15, 23, 42, 0.14);
-  --border-highlight: rgba(99, 102, 241, 0.35);
+  --border-subtle: rgba(15, 23, 42, 0.168);
+  --border-medium: rgba(15, 23, 42, 0.172);
+  --border-highlight: rgba(99, 101, 241, 0.388);
   --border-active: #4f46e5;
 
   --text-primary: #0f172a;
   --text-secondary: #475569;
-  --text-muted: #64748b;
+  --text-muted: #505e71;
   --text-dim: #94a3b8;
 
   --accent-glow: 0 4px 20px rgba(99, 102, 241, 0.25);
@@ -2297,6 +2297,10 @@ html[data-theme="light"] .form-likely {
   font-weight: 700;
 }
 
+#src-pop .sp-url + .sp-url {
+  margin-top: 2px;
+}
+
 #src-pop .sp-url-important {
   font-weight: 700;
   background: var(--border-subtle);
@@ -2693,7 +2697,8 @@ td:nth-child(3) .email-line .chip {
 }
 
 .opportunity-copy {
-  padding: 2px 6px;
+  padding: 4px;
+  height: 25px;
   border: 1px solid var(--border-subtle);
   border-radius: 5px;
   background: transparent;
