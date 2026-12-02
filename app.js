@@ -289,13 +289,29 @@ function setSrc(el, label, value, urls, r, note, copy, prio, evidence) {
 }
 // Email priority: highlight the best email of the row, dim the weak ones (r.emailRank comes from the engine)
 const prioOf = (r, v) => { const k = r.emailRank && r.emailRank[v]; return k ? { s: k.s, pro: k.pro || [], con: k.con || [], best: v === r.bestEmail } : null; };
+function keywordEmailMatchType(r, email) {
+  const sourceUrls = new Set(((r.emailEvidence && r.emailEvidence[email]) || []).map(page => page.url).filter(Boolean));
+  if (!sourceUrls.size) return '';
+  let urlMatch = false, pageTextMatch = false;
+  ((r.keywordEmailEvidence && r.keywordEmailEvidence[email]) || []).forEach(page => {
+    if (!sourceUrls.has(page.url)) return;
+    (page.matches || []).forEach(match => {
+      if (match.sourceUrl !== page.url) return;
+      if (match.matchedIn === 'page URL') urlMatch = true;
+      else if (match.matchedIn === 'page title' || match.matchedIn === 'page content') pageTextMatch = true;
+    });
+  });
+  return urlMatch ? 'url' : pageTextMatch ? 'content' : '';
+}
 function markEmailPriority(td, r) {
-  const keywordEmails = new Set(r.keywordEmails || []);
   td.querySelectorAll('.chip').forEach(c => {
-    if (keywordEmails.has(c.textContent)) {
-      c.classList.add('chip-keyword-match');
+    const matchType = keywordEmailMatchType(r, c.textContent);
+    if (matchType) {
+      const urlMatch = matchType === 'url';
+      c.classList.add(urlMatch ? 'chip-keyword-url-match' : 'chip-keyword-content-match');
       const note = chipNote(c);
-      c.title = [note, 'Found on a guest-post keyword-matching page'].filter(Boolean).join(' · ') +
+      const matchLabel = urlMatch ? 'Page URL keyword match (dark green)' : 'Page title/content keyword match (light green)';
+      c.title = [note, matchLabel].filter(Boolean).join(' · ') +
         ' · click to copy: ' + c.textContent;
     }
     const k = r.emailRank && r.emailRank[c.textContent];
@@ -311,20 +327,12 @@ function attachEmailInfo(tr, r) {
   tr.cells[2].querySelectorAll('.email-entry').forEach(en => {
     const c = en.querySelector('.chip'), b = en.querySelector('.info-btn');
     if (!c || !b) return;
-    const v = c.textContent, urls = S['email|' + v] || [], prio = prioOf(r, v);
-    const keywordEvidence = (r.keywordEmailEvidence && r.keywordEmailEvidence[v]) || [];
-    const keywordNames = [...new Set(keywordEvidence.flatMap(page =>
-      (page.matches || []).map(match => match.keyword).concat(page.keywords || [])
-    ))];
-    const linkSources = [...new Set(keywordEvidence.flatMap(page =>
-      (page.matches || []).filter(match => match.matchedIn === 'link text').map(match => match.sourceUrl)
-    ))];
-    const keywordNote = [
-      keywordNames.length ? 'Guest-post keyword matches: ' + keywordNames.join(', ') : '',
-      linkSources.length ? 'Keyword found in link text on: ' + linkSources.join(', ') : ''
-    ].filter(Boolean).join(' · ');
-    const note = [chipNote(c), keywordNote].filter(Boolean).join(' · ') || (urls.length || prio ? '' : 'No source details were saved for this email.');
-    b.dataset.src = JSON.stringify({ label: 'Email', value: v, urls, cp: r.contactPage || '', note, copy: false, prio, evidence: (r.emailEvidence && r.emailEvidence[v]) || [] });
+    const v = c.textContent, evidence = (r.emailEvidence && r.emailEvidence[v]) || [];
+    const evidenceUrls = [...new Set(evidence.map(page => page.url).filter(Boolean))];
+    const urls = evidenceUrls.length ? evidenceUrls : (S['email|' + v] || []);
+    const prio = prioOf(r, v);
+    const note = urls.length ? '' : 'No source page URL available.';
+    b.dataset.src = JSON.stringify({ label: 'Email', value: v, urls, cp: r.contactPage || '', note, copy: false, prio, evidence });
     b.setAttribute('aria-label', 'Why this email? Show details for ' + v);
   });
 }
@@ -360,20 +368,28 @@ const srcPop = (() => {
     add('sp-value', d.value);
     if (d.prio) {
       add('sp-prio' + (d.prio.best ? ' sp-best' : ''), (d.prio.best ? '★ Best email · ' : 'Priority · ') + d.prio.s + ' / 100');
-      d.prio.pro.forEach(x => add('sp-why sp-pro', '✓ ' + x));
+      d.prio.pro.filter(x => d.label !== 'Email' || !/^Found on \d+ pages$/.test(x))
+        .forEach(x => add('sp-why sp-pro', '✓ ' + x));
       d.prio.con.forEach(x => add('sp-why sp-con', '✗ ' + x));
     }
     const hasEvidence = Array.isArray(d.evidence) && d.evidence.length > 0;
-    const legacyEmailSource = d.label === 'Email' && d.urls.length && !hasEvidence;
-    if (d.urls.length) add('sp-title', hasEvidence
-      ? (d.urls.length > 1 ? `Evidence locations (${d.urls.length})` : 'Source evidence')
-      : legacyEmailSource ? 'Saved source pages (evidence not recorded)'
+    const isEmailSource = d.label === 'Email';
+    if (d.urls.length) add('sp-title', isEmailSource
+      ? (d.urls.length > 1 ? `Source pages (${d.urls.length})` : 'Source page')
+      : hasEvidence
+        ? (d.urls.length > 1 ? `Evidence locations (${d.urls.length})` : 'Source evidence')
         : (d.urls.length > 1 ? `Found on ${d.urls.length} pages` : 'Found on this page'));
     d.urls.forEach(u => {
       const row = document.createElement(isHttp(u) ? 'a' : 'div');
-      row.className = 'sp-url';
+      row.className = 'sp-url' + (isEmailSource ? ' sp-url-email' : '');
       if (isHttp(u)) { row.href = u; row.target = '_blank'; row.rel = 'noopener noreferrer'; }
-      const tag = (() => { try { return new URL(u).pathname === '/' ? 'Home' : same(u, d.cp) ? 'Contact' : ''; } catch (e) { return ''; } })();
+      const tag = (() => {
+        try {
+          const url = new URL(u);
+          if (url.pathname === '/') return 'Home';
+          return same(u, d.cp) || CDF.score(url.pathname) >= 9 ? 'Contact' : '';
+        } catch (e) { return ''; }
+      })();
       const evidence = Array.isArray(d.evidence) ? d.evidence.find(x => x.url === u) : null;
       const metadataOnly = evidence && evidence.kinds.length &&
         evidence.kinds.every(kind => /^Structured metadata/.test(kind));
@@ -386,12 +402,11 @@ const srcPop = (() => {
       }
       const s = document.createElement('span'); s.className = 'sp-path'; s.textContent = short(u); row.appendChild(s);
       el.appendChild(row);
-      if (evidence && evidence.kinds.length) {
+      if (!isEmailSource && evidence && evidence.kinds.length) {
         const kinds = evidence.kinds.map(kind => kind === 'Structured metadata'
           ? 'Structured metadata (not necessarily visible on page)' : kind);
         add('sp-note', 'Evidence: ' + kinds.join(', '));
       }
-      else if (legacyEmailSource) add('sp-note', 'This saved result predates email evidence tracking.');
     });
     if (d.note) add('sp-note', d.note);
     if (d.copy) add('sp-hint', 'Click to copy');
@@ -1013,6 +1028,7 @@ const DEFAULT_CONTACT_KEYWORDS = [
   'submit your content',
   'become a guest blogger',
   'guest blogging',
+  'guest blogging health',
   'editorial guidelines',
   'submission guidelines',
   'contributors wanted',

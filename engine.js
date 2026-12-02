@@ -28,6 +28,9 @@ const CDF = (() => {
     const p = String(h).replace(/^www\./, '').split('.');
     return p.length > 2 && p[p.length - 1].length === 2 && SLD.test(p[p.length - 2]) ? p.slice(-3).join('.') : p.slice(-2).join('.');
   };
+  const urlHost = url => { try { return new URL(url).hostname.toLowerCase().replace(/^www\./, ''); } catch (e) { return ''; } };
+  const sameRegDomain = (url, host) => { const h = urlHost(url); return !!h && regDomain(h) === regDomain(host); };
+  const sameBrandDomain = (url, host) => { const h = urlHost(url); return !!h && regDomain(h).split('.')[0] === regDomain(host).split('.')[0]; };
   const bump = (m, k) => m.set(k, (m.get(k) || 0) + 1);
   const top = m => [...m].sort((a, b) => b[1] - a[1]).map(x => x[0]).slice(0, 2);
 
@@ -391,6 +394,10 @@ const CDF = (() => {
     [/\blegal\b|\bcompliance\b/, 'Legal and compliance inquiries'],
   ];
   const EMAIL_GENERAL_CONTEXT = /\b(?:get\s+in\s+touch|contact\s+us|email\s+us|drop\s+(?:a\s+)?mail|reach\s+us|write\s+to\s+us|contact)\b/;
+  const EMAIL_EXAMPLE_CONTEXT = /(?:\be\.g\.\s*|\beg\.?\s+|\bfor example\b|\bas an example\b|\b(?:example|sample|placeholder|dummy|fake|fictional|illustrative|test)\s+(?:e-?mails?|addresses?|inboxes?)\b|\b(?:e-?mails?|addresses?|inboxes?)\s+(?:example|sample|placeholder|dummy|fake|fictional)\b|\bnot (?:a )?real (?:e-?mail|address|inbox)\b|\bmade[- ]up (?:e-?mail|address|inbox)\b)/i;
+  function isExampleEmailContext(context) {
+    return EMAIL_EXAMPLE_CONTEXT.test(String(context || ''));
+  }
   function emailPurpose(context) {
     const text = String(context).toLowerCase();
     for (const [pattern, purpose] of EMAIL_CONTEXT_LABELS) if (pattern.test(text)) return purpose;
@@ -398,7 +405,7 @@ const CDF = (() => {
   }
   function emailElementContext(el) {
     let node = el, context = '';
-    for (let depth = 0; node && depth < 5; depth++, node = node.parentElement) {
+    for (let depth = 0; node && depth < 10; depth++, node = node.parentElement) {
       const text = (node.textContent || '').replace(/\s+/g, ' ').trim();
       if (text && text.length <= 500) context = text;
       if (/^(p|li|td|th|address|label|section|article)$/.test(node.localName || '')) break;
@@ -509,6 +516,8 @@ const CDF = (() => {
   function addEmail(S, raw, src, context = '', linked = false, hiddenMetadata = false) {
     const e = cleanEmail(raw);
     if (!e) return null;
+    const emailContext = context || (S.emailContexts && S.emailContexts.get(e)) || '';
+    if (isExampleEmailContext(emailContext)) return null;
     noteEmailSrc(S, e);
     if (S.currentKeywordEvidence && S.currentKeywordEvidence.length) {
       S.keywordEmails.add(e);
@@ -822,6 +831,15 @@ const CDF = (() => {
       .replace(/\s*[\[\(\{<]\s*(?:at|@)\s*[\]\)\}>]\s*/gi, '@').replace(/\s*[\[\(\{<]\s*dot\s*[\]\)\}>]\s*/gi, '.');
     return { tight: fix(tight), spaced: fix(spaced) };
   }
+  function keywordPageText(doc) {
+    const main = doc.querySelector('main,[role="main"]') ||
+      doc.querySelector('article,[itemprop="articleBody"],.entry-content,.post-content,.page-content,#content,#primary');
+    const root = (main || doc.body).cloneNode(true);
+    root.querySelectorAll('nav,footer,aside,[role="navigation"],[role="contentinfo"],[role="complementary"],[class*="menu"],[id*="menu"],[class*="sidebar"],[id*="sidebar"],[class*="breadcrumb"],[id*="breadcrumb"],[class*="widget"],[id*="widget"],[class*="related"],[id*="related"],[class*="share"],[id*="share"]')
+      .forEach(el => el.remove());
+    if (!main) root.querySelectorAll('header').forEach(el => el.remove());
+    return texts(root).spaced;
+  }
 
   const ldWalk = (o, fn, depth = 0) => {
     if (!o || typeof o !== 'object' || depth > 14) return;
@@ -853,14 +871,22 @@ const CDF = (() => {
     const root = doc.documentElement, links = [];
     const visibleText = texts(doc.body);
     const pageKeywordEvidence = [
-      ['page URL', pageUrl],
+      ['page URL', matchingPageUrlKeywords(S, pageUrl)],
       ['page title', doc.title || ''],
-      ['visible text', visibleText.spaced]
-    ].flatMap(([matchedIn, text]) => matchingPageKeywords(S, text).map(keyword => ({ keyword, sourceUrl: pageUrl, matchedIn })));
-    S.currentKeywordEvidence = [...inheritedKeywordEvidence, ...pageKeywordEvidence];
+      ['page content', keywordPageText(doc)]
+    ].flatMap(([matchedIn, text]) => (matchedIn === 'page URL' ? text : matchingPageKeywords(S, text, matchedIn === 'page content'))
+      .map(keyword => ({ keyword, sourceUrl: pageUrl, matchedIn })));
+    S.currentKeywordEvidence = pageKeywordEvidence;
     S.keywordPageEvidence.set(ukey(pageUrl), inheritedKeywordEvidence);
     const domEmailContexts = emailContexts(doc.body);
-    S.emailContexts = domEmailContexts;
+    S.emailContexts = new Map(domEmailContexts);
+    emailsIn(visibleText.spaced, (rawEmail, start, end) => {
+      const email = cleanEmail(rawEmail);
+      if (!email) return;
+      const nearbyContext = emailTextContext(visibleText.spaced, start, end);
+      const domContext = S.emailContexts.get(email) || '';
+      S.emailContexts.set(email, [domContext, nearbyContext].filter(Boolean).join(' '));
+    });
     const tightEmails = new Set(), spacedEmails = new Set();
     emailsIn(visibleText.tight, x => { const e = cleanEmail(x); if (e) tightEmails.add(e); });
     emailsIn(visibleText.spaced, x => { const e = cleanEmail(x); if (e) spacedEmails.add(e); });
@@ -890,6 +916,20 @@ const CDF = (() => {
     info.anchors = anchors.length;
     S.mailtoEmails = new Set(anchors.filter(a => /^mailto:/i.test((a.getAttribute('href') || '').trim()))
       .flatMap(a => safeDec(a.getAttribute('href').trim().slice(7)).split('?')[0].split(',').map(cleanEmail).filter(Boolean)));
+    const rememberEmailContext = (rawEmail, el) => {
+      const email = cleanEmail(rawEmail), context = emailElementContext(el);
+      if (!email || !context) return;
+      const previous = S.emailContexts.get(email) || '';
+      S.emailContexts.set(email, [previous, context].filter(Boolean).join(' '));
+    };
+    doc.querySelectorAll('[data-cfemail]').forEach(el => {
+      const encoded = el.getAttribute('data-cfemail') || '';
+      rememberEmailContext(cf(encoded), el);
+    });
+    anchors.forEach(a => {
+      const match = /email-protection#([0-9a-f]{6,})/i.exec(a.getAttribute('href') || '');
+      if (match) rememberEmailContext(cf(match[1]), a);
+    });
 
     const pushLink = (h, s0, linkText) => {
       try {
@@ -897,7 +937,7 @@ const CDF = (() => {
         u.hash = '';
         if (!/^https?:$/.test(u.protocol) || /\.(pdf|jpe?g|png|gif|webp|zip|svg|css|js|mp4|mp3|docx?|xlsx?)$/i.test(u.pathname)) return;
         const host = u.hostname.toLowerCase().replace(/^www\./, '');
-        const urlMatches = matchingPageKeywords(S, u.href);
+        const urlMatches = matchingPageUrlKeywords(S, u.href);
         const textMatches = matchingPageKeywords(S, linkText || '');
         const keywordEvidence = [
           ...urlMatches.map(keyword => ({ keyword, sourceUrl: u.href, matchedIn: 'page URL' })),
@@ -931,13 +971,13 @@ const CDF = (() => {
 
     // -- 1) Obfuscated emails: Cloudflare (attr + href), data-user/domain, reversed text, base64, JS concatenation
     S.emailSource = 'Obfuscated HTML data';
-    doc.querySelectorAll('[data-cfemail]').forEach(e => addEmail(S, cf(e.getAttribute('data-cfemail') || ''), 3));
+    doc.querySelectorAll('[data-cfemail]').forEach(e => addEmail(S, cf(e.getAttribute('data-cfemail') || ''), 3, emailElementContext(e)));
     for (const m of raw.matchAll(/email-protection#([0-9a-f]{6,})/gi)) addEmail(S, cf(m[1]), 3);
     doc.querySelectorAll('[data-user][data-domain],[data-name][data-domain]').forEach(e =>
       addEmail(S, (e.getAttribute('data-user') || e.getAttribute('data-name')) + '@' + e.getAttribute('data-domain'), 3));
     doc.querySelectorAll('[style*="bidi-override"],[style*="rtl"]').forEach(e => {
       const r = [...(e.textContent || '')].reverse().join('');
-      emailsIn(r, x => addEmail(S, x, 2));
+      emailsIn(r, x => addEmail(S, x, 2, emailElementContext(e)));
     });
     for (const m of raw.matchAll(/atob\(\s*["']([A-Za-z0-9+\/=]{12,})["']\s*\)/g)) {
       try { emailsIn(atob(m[1]), x => addEmail(S, x, 1)); } catch (x) {}
@@ -1022,7 +1062,7 @@ const CDF = (() => {
     emailsIn(spaced, (x, start, end) => {
       const e = cleanEmail(x);
       if (!e || isMarkupFragment(e)) return;
-      const added = addEmail(S, x, 2, domEmailContexts.get(e) || emailTextContext(spaced, start, end));
+      const added = addEmail(S, x, 2, S.emailContexts.get(e) || emailTextContext(spaced, start, end));
       if (added) seenSpaced.push(added);
     });
     emailsIn(tight, x => {
@@ -1123,10 +1163,37 @@ const CDF = (() => {
     });
     return keywords.slice(0, 100);
   }
-  function matchingPageKeywords(S, text) {
+  const KEYWORD_WORD_PLURALS = {
+    article: 'articles', author: 'authors', blogger: 'bloggers', contributor: 'contributors',
+    guideline: 'guidelines', post: 'posts', submission: 'submissions', writer: 'writers'
+  };
+  const KEYWORD_WORD_SINGULARS = Object.fromEntries(Object.entries(KEYWORD_WORD_PLURALS).map(([singular, plural]) => [plural, singular]));
+  function matchingPageKeywords(S, text, contentOnly = false) {
     if (!S.pageKeywords.length) return [];
-    const normalized = normalizeKeywordText(text);
-    return S.pageKeywords.filter(keyword => normalized.includes(keyword));
+    const normalized = ' ' + normalizeKeywordText(text) + ' ';
+    return S.pageKeywords.filter(keyword => {
+      const split = keyword.lastIndexOf(' '), prefix = split < 0 ? '' : keyword.slice(0, split + 1);
+      const last = split < 0 ? keyword : keyword.slice(split + 1);
+      const alternate = KEYWORD_WORD_PLURALS[last] || KEYWORD_WORD_SINGULARS[last];
+      const matched = [last, alternate].filter(Boolean).some(word => normalized.includes(' ' + prefix + word + ' '));
+      if (!matched) return false;
+      if (contentOnly && keyword === 'contribute') {
+        return [...normalized.matchAll(/\bcontribute\b/g)].some(match =>
+          /\b(?:guest|write|writer|author|blog|editorial|submission|submit|publish|sponsored|pitch|guideline)\b/
+            .test(normalized.slice(Math.max(0, match.index - 80), match.index + 90))
+        );
+      }
+      return true;
+    });
+  }
+  function matchingPageUrlKeywords(S, value) {
+    let text = String(value || '');
+    try {
+      const url = new URL(text);
+      const path = url.pathname.replace(/^\/web\/guest\/posts?(?=\/|$)/i, ' ');
+      text = url.hostname + ' ' + path + ' ' + url.search;
+    } catch (e) {}
+    return matchingPageKeywords(S, text);
   }
   function mergeKeywordEvidence(...lists) {
     const merged = new Map();
@@ -1145,7 +1212,7 @@ const CDF = (() => {
       emails: new Map(), emailLabels: new Map(), emailEvidence: new Map(), keywordEmails: new Set(), keywordEmailMain: new Set(), keywordEmailEvidence: new Map(), currentKeywordEvidence: [], keywordPageEvidence: new Map(), pageKeywords: [], emailSource: '', phones: new Map(), wa: new Map(), soc: {}, addr: new Set(), srcs: new Map(), curUrl: '',
       hint: { tld: null, lang: new Map(), langOnly: new Map(), ld: new Map(), cc: new Map() },
       seen: new Set(), pool: new Map(), pages: 0, attempts: 0, renderPages: 0, pagesInFlight: 0, keywordInFlight: 0,
-      contact: null, onContact: false, blocked: false, shell: false, rendered: false, homeErr: null, discovery: null,
+      contact: null, onContact: false, blocked: false, shell: false, rendered: false, homeErr: null, discovery: null, foreignRedirects: 0,
       forms: [], formPages: new Set(),   // contact forms seen (url, kind, name) / pages whose HTML was checked for forms
       missed: [], renderBlocked: false, budgetStopReason: '' // contact-like pages a bot check / slowness kept from the crawler; a browser check that never let us in
     };
@@ -1289,6 +1356,11 @@ const CDF = (() => {
     S.attempts++;
     const p = await fetchPage(item.url, S.cfg.pageTimeout, S.signal, { safeRedirects: S.safeRedirects });
     if (S.log) S.log('visit', item.url, item.kind, item.score, p.ok ? 'ok ' + p.url : p.err || (p.blocked ? 'blocked' : '?'), p.status || '');
+    if (p.ok && !sameRegDomain(p.url || item.url, S.site)) {
+      S.foreignRedirects++;
+      if (S.log) S.log('external redirect ignored', item.url, p.url);
+      return;
+    }
     if (!p.ok) {
       // a contact-like page the crawler couldn't read - a bot check, a rate limit, too slow: the browser tries it
       const unread = p.blocked || p.err === 'redirect' || p.err === 'unsafe-url' || p.err === 'timeout' || p.status === 403 || p.status === 429 || p.status >= 500;
@@ -1367,6 +1439,11 @@ const CDF = (() => {
         } catch (e) { recordScanError(S, 'Page redirect', e); }
       }
     }
+    if (!sameRegDomain(home.url, S.domain) && !sameBrandDomain(home.url, S.domain)) {
+      S.foreignRedirects++;
+      S.homeErr = [{ err: 'foreign-redirect' }];
+      return;
+    }
     setHost(S, home.url);
     S.homeKey = ukey(home.url); S.seen.add(S.homeKey); S.pages = 1;
     const info = extract(home.html, home.url, S, false);
@@ -1426,6 +1503,7 @@ const CDF = (() => {
       const p = await R(url, { signal });
       if (p && p.html && isBlocked(200, null, p.html)) S.renderBlocked = true; // the bot check never let the browser in
       if (!p || !p.html || isBlocked(200, null, p.html)) return;
+      if (!sameRegDomain(p.url || url, S.site)) { S.foreignRedirects++; return; }
       if (!S.host) setHost(S, p.url);
       let cs = 0;
       if (!isHome) { try { cs = score(new URL(p.url).pathname); } catch (e) {} }
@@ -1642,6 +1720,7 @@ const CDF = (() => {
       r.status = 'Unreachable';
       const errs = S.homeErr || [];
       notes.push(S.blocked ? 'Bot protection detected' : !errs.length ? 'Site did not respond'
+        : errs.some(e => e.err === 'foreign-redirect') ? 'Site redirected to a different domain'
         : errs.some(e => e.err === 'redirect') ? 'Redirect blocked for safety; open the source page directly'
         : errs.every(e => e.err === 'timeout') ? 'Timed out' : errs.some(e => e.status) ? 'HTTP ' + errs.find(e => e.status).status
         : 'Connection failed (DNS / SSL / offline)');
@@ -1653,6 +1732,7 @@ const CDF = (() => {
     Object.assign(r, formResult(S));
     r.status = statusOf(r);
     if (S.blocked) notes.push('Bot protection detected');
+    if (S.foreignRedirects) notes.push(`${S.foreignRedirects} redirect(s) to another domain were ignored`);
     if (r.rendered) notes.push('Read with browser');
     if (S.budgetStopReason) notes.push(`Scan stopped at the ${S.budgetStopReason}; unvisited pages may contain additional results`);
     if (S.unsafeBlocked) notes.push(`${S.unsafeBlocked} non-public URL(s) blocked for safety`);
