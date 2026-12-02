@@ -1,0 +1,266 @@
+# Contact Details Finder v3.1 — Audit Report
+
+**Date:** 2026-10-20 · **Scope:** `app.js` (engine + UI), `app.html`, `manifest.json`
+
+> **Update:** Phase 1 ho gaya (v3.2). Before/after numbers neeche **"F. Phase 1 results"** section me hain.
+
+## Verdict (short me)
+
+**Language problem nahi hai.** Tool slow aur kabhi-kabhi galat isliye hai kyunki:
+
+1. Har domain par **zarurat se 5-10x zyada requests** jaati hain (sitemaps hamesha, 28 guess URLs, failed requests count nahi hote).
+2. **Smart mode bahut jaldi browser tabs khol deta hai** — jis bhi site par email/phone nahi mila, wahan 3 pages render hote hain.
+3. Phone/email extraction **regex-only** hai — dates, GPS, timestamps phone ban jaate hain; joined text se fake emails bante hain.
+
+Python/Go me rewrite karne se network wait kam nahi hoga — wahi galtiyan wahan bhi hongi. Pehle JS engine fix karo (yahi biggest win hai), language change baad me sirf tab socho jab regularly 10,000+ domains chalane ho.
+
+---
+
+## A. Speed issues
+
+| # | Problem | Kahan | Asar |
+|---|---------|-------|------|
+| S1 | Sitemap/robots/WP-JSON **har mode me hamesha** fetch hote hain (`deep` hamesha `true`) — 3 sequential stages, har stage 6s timeout tak | `app.js:436`, `app.js:363-388` | Har domain par 6-13 extra requests, worst case +18s |
+| S2 | Agar homepage par contact link nahi mila to **28 guess URLs** pool me (ek duplicate bhi: `/contact-us` + `/contact-us/`) | `app.js:333`, `app.js:390` | Zyada tar 404 — fir bhi sab fetch hote hain |
+| S3 | `pages` sirf **successful** fetch par badhta hai — failed/404 count nahi hote, to loop tab tak chalta hai jab tak 10 successful pages na mil jaaye | `app.js:392-398` | Ek domain par 40-50 requests possible |
+| S4 | Pages 4-4 ke batch me, `Promise.all` — **sabse slow page** poore batch ko rokta hai | `app.js:395` | Har batch me 8s tak wait |
+| S5 | Early-exit sirf tab jab email **aur** phone dono mil jaaye — sirf-email wali sites hamesha 10 pages crawl karti hain | `app.js:402` | Bahut saari sites full budget khaati hain |
+| S6 | Dead/hanging domain: https (8s + 12s retry) → http (8s + 12s) | `app.js:86-102`, `app.js:343` | Ek dead domain = ~40s tak |
+| S7 | Response size ki koi limit nahi — 10-20MB pages poore download + parse | `app.js:95`, `app.js:108` | Memory + CPU spikes |
+| S8 | Smart mode me render tab trigger hota hai jab bhi `!has(r)` — yaani har "No contacts" site par 3 rendered pages | `app.js:438-440` | Smart mode ka sabse bada time-sink |
+| S9 | Render pass homepage se **dobara shuru** karta hai — fetch pass ne jo contact URL dhunda tha use reuse nahi karta | `app.js:440`, `app.js:344` | Duplicate kaam |
+| S10 | Render tab `status` ko 250ms polling, fixed sleeps; minimized window ke tabs me Chrome timers ko ~1s tak throttle karta hai, to 400ms sleeps bhi lambe ho jaate hain. Images/fonts/videos bhi load hote hain | `app.js:134-158` | Har render page 4-15s+ |
+| S11 | Pool key full `href` hai, `ukey` nahi — `/contact` aur `/contact/` dono ek hi batch me fetch | `app.js:358-360`, `app.js:393-394` | Duplicate fetch |
+| S12 | Har domain complete hone par `filt()` **saari rows** ka `textContent` padhta hai → O(n²) | `app.js:575`, `app.js:578-597` | 1000+ list par UI lag |
+| S13 | Har row ka favicon Google se turant load hota hai (lazy nahi) — 5000 rows = 5000 image requests crawl ke saath compete karte hain (aur domain list Google ko jaati hai) | `app.js:640` | Bandwidth waste |
+| S14 | Stop button sirf naye kaam rokta hai — chalu fetches timeout tak chalte rehte hain | `app.js:920-923` | Stop slow lagta hai |
+
+## B. Accuracy issues (test se confirm kiye)
+
+Ye sab **real `app.js` code** ko Node me load karke test kiye gaye:
+
+| # | Input | Tool ka output | Hona chahiye |
+|---|-------|----------------|--------------|
+| A1 | `<a>info@acme.com</a><a>Call us</a>` (visible text join) | `info@acme.comcall` ❌ | `info@acme.com` |
+| A2 | `Emailinfo@acme.in` | `emailinfo@acme.in` ❌ | `info@acme.in` |
+| A3 | `Offer valid 31.12.2023 - 01.01.2024` | phone: `31.12.2023 - 01.01.2` ❌ | koi phone nahi |
+| A4 | `Location: 28.6139 77.2090` (GPS) | phone: `28.6139 77.2090` ❌ | koi phone nahi |
+| A5 | `id 1697040000` (timestamp) | phone: `1697040000` ❌ | koi phone nahi |
+| A6 | `Best Hotel 2024 1234 rooms` ("ho**tel**" label match) | phone: `2024 1234` ❌ | koi phone nahi |
+| A7 | `+91 98765 43210` aur `098765 43210` | 2 alag phones ❌ | 1 phone `+91 98765 43210` |
+| A8 | Chhota contact page (<30KB) jisme reCAPTCHA script hai | **"blocked" maan ke skip** ❌ — email miss | page normal parse ho |
+| A9 | `facebook.com/profile.php?id=100064` | `facebook.com/profile.php` ❌ (ID gaya) | ID ke saath |
+| A10 | `twitter.com/someone/status/12345` | tweet URL profile ki jagah ❌ | `twitter.com/someone` |
+| A11 | shopify.com ka apna `instagram.com/shopify` | drop ❌ (BAD list) | rakhna chahiye |
+| A12 | URL `contactless-payments`, `touchscreen-guide` | contact score 10 / 6 ❌ | low score |
+| A13 | Non-English contact pages: `lien-he`, `kapcsolat`, `otoiawase`, `联系`, `संपर्क` | score 0 ❌ | contact page |
+| A14 | Cloudflare `href="/cdn-cgi/l/email-protection#..."` | handle hi nahi hota (sirf `data-cfemail`) ❌ | decode ho |
+
+Code-reading se aur:
+
+- **A15 — Social first-wins:** raw HTML regex (`app.js:288`) anchors se pehle chalta hai, aur pehla match jeet jaata hai (`app.js:204`). Blog post/embed me kisi aur ka Facebook link footer wale asli link ko hara deta hai.
+- **A16 — Contact Page column galat ho sakta hai:** requested URL save hota hai, final URL nahi (`app.js:399`). Agar `/contact` → homepage redirect ya soft-404 hai, fir bhi "Contact Page = /contact" dikhega. `/about`, `/advertise`, `/guest-post` (score 5) bhi contact page maan liye jaate hain.
+- **A17 — 8-9 digit local numbers miss** (Singapore, HK, Denmark, Norway): bina label ke min 10 digits chahiye (`app.js:318-323`).
+- **A18 — Subdomain pages ignore:** `support.acme.com/contact` crawl nahi hota (`app.js:232`).
+- **A19 — Bot detection weak:** `BLK` regex text-based hai (`app.js:75`). Cloudflare ka reliable signal `cf-mitigated: challenge` header aur 403/503 status check nahi hota.
+- **A20 — Deep mode ≈ Smart mode:** fetch pass dono me same hai (`app.js:436`), sirf render budget alag. UI me "Deep scans sitemaps" likha hai, par wo har mode karta hai.
+
+## C. Chhote security / robustness issues
+
+- Scraped values `innerHTML` se render hote hain (`app.js:485`); `tel:` href ya `chat.whatsapp.com` href me HTML ho sakta hai. MV3 CSP scripts block karta hai, par HTML injection possible hai → `textContent` use karo.
+- Favicon ka inline `onerror` MV3 CSP block karta hai — har row par console error, fallback kaam nahi karta (`app.js:640`).
+- CSV export: `+91 ...` jaise phones Excel me formula ki tarah treat ho sakte hain → value mangle. Lambe digit numbers scientific notation ban sakte hain (`app.js:910-916`).
+- Koi save/resume nahi — tab band/crash = poora run gaya. "Retry failed" option nahi.
+- Unreachable ka reason nahi pata (DNS dead vs timeout vs SSL vs 403).
+
+---
+
+## D. Language question: kya rewrite karein?
+
+| Option | Speed | Accuracy | Team ko dena | JS-heavy sites |
+|--------|-------|----------|--------------|----------------|
+| **JS Chrome extension (current, optimized)** ✅ | ≤5,000 domains ke liye kaafi | Same libraries available (`libphonenumber-js`) | ZIP load — jaise abhi | Asli Chrome tabs (best) |
+| Python (asyncio + httpx + selectolax + phonenumbers + Playwright) | High, 100+ parallel | Same | Python + Playwright install karna padega | Playwright Chromium |
+| Go single `.exe` (+ local web UI) | Highest | Same (`nyaruka/phonenumbers`) | Ek exe file | chromedp (Chrome chahiye) |
+
+**Recommendation:** Phase 1 = JS me hi engine fix karo. Bottleneck network wait aur galat crawl strategy hai, CPU nahi. Phase 2 (optional) = Go/Python engine sirf tab jab regularly 10k+ domains raat bhar chalane ho ya server par run karna ho.
+
+---
+
+## E. Phase 1 fix plan (JS, same extension)
+
+**Speed**
+1. Request budget per domain (attempts count ho, sirf successes nahi) + per-domain time budget (~20s).
+2. Sitemap/WP-JSON sirf tab jab homepage par contact link (score ≥ 9) na mile.
+3. Guess list 28 → ~6 priority paths, pehla hit milte hi ruk jao.
+4. Batch `Promise.all` hata ke sliding pool (per domain 3 parallel), subpage timeout 5s.
+5. Smart early-exit: contact page crawl ho gaya + email mila → done.
+6. Fast-fail: DNS/SSL error par retry nahi; home race me haara hua request abort.
+7. Body streaming with 2MB cap.
+8. Smart render sirf jab: shell site / blocked / contact page JS-rendered lage. Render sirf known contact URL ka (homepage se restart nahi).
+9. Render tabs me images/fonts/media `declarativeNetRequest` se block; polling ki jagah `tabs.onUpdated`.
+10. UI: sirf updated row filter karo; favicons `loading="lazy"`; Stop par global `AbortController`.
+11. Concurrency setting (Fast mode me 20-30 workers).
+
+**Accuracy**
+1. `libphonenumber-js` — country (TLD/`<html lang>`/address se guess) ke hisaab se validate + E.164 normalize. Dates/GPS/IDs khatam, duplicates khatam.
+2. Visible text text-nodes se banao (har node ke beech space) + email TLD validation → `info@acme.comcall` khatam.
+3. Cloudflare `/cdn-cgi/l/email-protection#` decode.
+4. Bot detection: `cf-mitigated` header + status code + specific challenge signatures. reCAPTCHA wale normal pages skip nahi honge.
+5. Social: candidates collect karo, score karo (JSON-LD sameAs > header/footer > handle domain se match > count), profile URL normalize (`/status/...` hatao, `profile.php?id=` rakho).
+6. Contact page: final URL use karo, soft-404/home-redirect detect karo, sirf score ≥ 9.
+7. Multi-language contact keywords (Hindi, Vietnamese, Japanese, Chinese, Hungarian, Russian, Arabic…).
+8. Confidence column: phone/email kahan se mila (`tel:`/JSON-LD = high, text = medium).
+9. Optional: email domain MX check (DNS-over-HTTPS) — fake/dead domains filter.
+
+**Proof:** Ek 50-domain benchmark set banake before/after numbers (time, requests/domain, found-rate, false positives) measure karenge. Upar ke speed estimates abhi tak **measured nahi** hain — mera estimate typical lists par 2-4x tez hai, benchmark se confirm hoga.
+
+---
+
+## F. Phase 1 results (v3.2)
+
+### Kya badla
+
+- **`engine.js` (naya):** poora crawler + extractor UI se alag. Wahi file extension me bhi chalti hai aur Node benchmark me bhi.
+- **`app.js`:** ab sirf UI. Engine wala purana code hata diya.
+- **`vendor/libphonenumber-max.js`:** Google libphonenumber ka JS port (MIT; Google ka phone metadata Apache-2.0). Dono license files `vendor/` me saath hain.
+- **`tlds.js`:** IANA ki official TLD list (`info@acme.comcall` jaise fake emails rokne ke liye).
+- **`manifest.json`:** version 3.2.0. Nayi permission `declarativeNetRequestWithHostAccess`: render tabs me images/fonts/videos block hote hain.
+- **Benchmark + tests:** `01-Tools/contact-details-finder-bench/` (extension ke **bahar**, kyunki `node_modules` me `_` wale folders hain jo Chrome extension folder me reject kar sakta hai).
+
+### Fixture tests (offline, deterministic)
+
+Audit ka har bug + extra edge cases + mock websites:
+
+| | v3.1 | v3.2 |
+|---|---:|---:|
+| Tests pass | **20 / 48** | **48 / 48** |
+| Mock site, contact link homepage par | 10 requests | 4 |
+| Mock site, koi contact link nahi | 36 requests | 13 |
+| Mock site, email home par, 12 links | 17 requests | 4 |
+
+### Live benchmark (51 real domains, dono 10 parallel, Node)
+
+| Metric | v3.1 Fast | v3.2 Fast | v3.1 Smart | v3.2 Smart |
+|---|---:|---:|---:|---:|
+| Total time | 326 s | **30 s** | 337 s | **32 s** |
+| Avg per domain | 31.8 s | **5.0 s** | 24.6 s | **5.9 s** |
+| Requests per domain | 17.4 | **9.9** | 16.7 | **9.6** |
+| Domains jo browser tabs kholte | – | – | 19 (har ek 3 pages tak) | **14** (1-2 targeted pages) |
+| Junk phones (libphonenumber fail) | 4 | 2* | 3 | 2* |
+| Junk emails (galat TLD / placeholder) | 2 | **0** | 2 | **0** |
+| Non-profile social URLs | 1 | **0** | 1 | **0** |
+| Contact page jo sach me contact URL hai | 27 / 40 | **31 / 35** | | |
+
+\* dono vnexpress.net ke purane format wale numbers hain, jo v3.2 me "low confidence" column me jaate hain.
+
+### Save/resume + "Retry failed" (section C wala gap)
+
+- **Save:** scan chalte waqt domain list, mode aur har finished result IndexedDB me save hota hai (`app.js` → `store`). Writes batch me jaate hain (100 results ya 1.5 s): 5,000 domains = ~50 transactions. Tab band/reload par bacha hua batch bhi likh diya jaata hai (`pagehide`). Sirf crash par max ~1.5 s ka kaam dobara hoga.
+- **Resume:** page khulte hi adhoora run mile to banner: **Resume** (sirf woh domains jinka result nahi hai, usi mode me) ya **Discard**. Purana table + export buttons turant wapas aate hain. Poora hua run bhi reload ke baad table + export ke saath restore hota hai.
+- **Retry failed:** run ke baad amber button: sirf `Unreachable` / `Stopped` rows dobara, run wale mode me, rows apni jagah update hoti hain. Retry beech me stop kiya to purana result rehta hai.
+- **Chhota fix:** Stop dabane par jo domains beech me the, woh pehle aadhe crawl ke saath "No contacts" ban jaate the (Retry unhe kabhi nahi uthata). Ab woh `Stopped` hote hain.
+- **Do tabs:** naya run doosre tab me start ho to purana tab us run me nahi likhta (`localStorage` me run id).
+- **Test:** `python -m http.server` + mocked `fetch`, browser me: mid-run reload → Resume ne sirf 16 bache domains fetch kiye; Retry ne sirf 5 dead domains; Stop/Discard/5,000-domain restore bhi check kiye. Engine untouched: `node fixtures.test.js new` → 48/48. Asli extension (chrome-extension:// origin) me abhi run nahi kiya.
+
+**Counts kam kyun dikhte hain (main emails 128 → 101, phones 76 → 44):** v3.1 kisi bhi random page (blog posts, sitemap URLs) se sab kuch utha leta tha. Jin 5 domains par v3.1 ke paas phone tha aur v3.2 ke paas nahi, unme se 4 junk the: `1999-2026 37` (copyright saal), bombas ke product IDs, lemonde ka IP address `103.80.161.29`, aur pinchofyum ke ek blog post ka kisi aur brand ka number. Notion ke 20 "emails" template banane walon ke gmail the. Monzo ke 9 "phones" charity helplines thi. Asli loss: **elcorteingles.es ka phone** (gehre help sub-page par hai).
+
+### Email domain check (MX, optional)
+
+- **Kya karta hai:** sidebar me "Verify email domains" switch (default **off**, `localStorage` `cdf_mx`). On ho to har email domain ka MX record Cloudflare DNS-over-HTTPS (`cloudflare-dns.com/dns-query`, JSON) se dekha jaata hai. MX na ho to A/AAAA (RFC 5321 implicit MX). Off isliye hai kyunki on karne par mile hue email domains Cloudflare ko jaate hain.
+- **Result:** jis email ke domain par mail server nahi hai (NXDOMAIN, null MX `0 .`, ya MX/A/AAAA kuch nahi), woh **delete nahi hota**: "Other emails (low confidence)" me chala jaata hai (table me laal dashed chip), Notes me `No mail server: <domain>`. Timeout, network error, HTTP error, SERVFAIL ya Stop par email **kabhi neeche nahi jaata**.
+- **Speed / requests:** ek run me har domain ek hi baar (cache + parallel scans ek hi chalti lookup share karte hain), timeout 5 s. Resolver blocked ho (8 failures lagatar) to us run me aur nahi poochta. Off ho to ek bhi DNS request nahi, result pehle jaisa.
+- **Code:** `engine.js` → `CDF.mxChecker()` + `scan(domain, { ..., mxCheck })` (`true` ya run ka checker). `app.js` har run me naya checker banata hai; switch run ke dauraan lock rehta hai.
+- **Test:** fixtures me 12 naye MX cases (mocked DoH, live DNS nahi): `node fixtures.test.js new` → **60/60** (v3.1 ke liye n/a, woh 20/48 hi). Browser me `python -m http.server` + mocked `window.fetch`: off → 0 DNS requests; on → NXDOMAIN aur null-MX wale emails low list + export me, A-record wala domain rakha, DoH down wala rakha, `gmail.com` do sites ke liye ek hi baar; hanging lookup par Stop ~10 ms me. Asli Cloudflare DoH aur chrome-extension:// origin me abhi nahi chalaya.
+
+### Jo verify NAHI hua
+
+- **Asli Chrome extension me run:** benchmark Node me chala. Browser tabs wala render path (`chromeRenderer`) aur image/font blocking real Chrome me test nahi hua, kyunki yahan se extension load nahi ho sakta.
+- **Node vs Chrome:** Node ka TLS fingerprint alag hai, isliye kuch Cloudflare sites (shoutmeloud, budgetbytes, bluebottlecoffee…) Node ko block karti hain. Extension ke andar ye shayad khul jaayengi. lemonde.fr baar-baar benchmark chalane ke baad hamare IP ko 406 dene laga, dono engines ke liye.
+- **20 parallel (Fast default):** 51 domains par fayda nahi dikha (sabse slow domain total time decide karta hai). Faayda 1000+ lists par aana chahiye. Measure nahi kiya.
+
+### Abhi bhi baaki (Phase 2 ideas)
+
+- ~~Results save/resume + "Retry failed" button~~ ho gaya (upar dekho).
+- ~~Optional email MX check (DNS-over-HTTPS)~~ ho gaya (upar dekho).
+- 10k+ domains regularly chalane ho to Go/Python CLI engine.
+
+
+---
+
+## G. v3.7 changes
+
+- **Version:** `manifest.json` 3.7.0. Screen par badge ab `manifest.json` se khud padhta hai (`app.js` → `initVersion`), isliye aage se manifest badlo to screen ka version apne aap badal jayega.
+- **Phones / WhatsApp numbers me leading `+` nahi:** `+55 61 3346 7689` → `55 61 3346 7689`. Table, copy, CSV, XLSX sab me. Sirf numbers: WhatsApp group / `wa.me/message` links waise hi rehte hain. Purane saved runs restore hote waqt bhi `+` hat jata hai (`noPlusRow`). Engine ka number detection / validation (libphonenumber) bilkul same hai, sirf output string badli.
+- **Contact form detection (naya column "Contact Form" + export me `Contact form`, `Contact form link`):**
+  - `Yes` = asli form mila: `<form>` me message box + field, ya enquiry/quote form, ya known plugin (CF7, WPForms, Gravity, Elementor, Fluent, Shopify...), ya Google Forms / Typeform / Jotform / HubSpot ka embed ya unka link. Button `Open Form` usi page / form ka link kholta hai.
+  - `Likely` = form script mili (HubSpot / Tally ...) par form JavaScript se banta hai, fields nahi dikhe. Button `Check Form`.
+  - `No` = dedicated contact page poora padha gaya aur usme koi form nahi.
+  - `Unknown` ("Check manually") = pakka nahi bata sakte: koi contact page nahi mila, bot protection / slow page, JavaScript-only contact page, ya contact page par koi bahari frame.
+  - Newsletter, search, login, checkout, blog comment aur product review forms ko contact form nahi maana jata. reCAPTCHA ka hidden textarea ignore hota hai.
+  - Smart / Deep mode me JavaScript-only contact page par form na mile to wo page browser tab me bhi kholkar dekha jata hai (Fast mode me nahi).
+  - Sirf form wali site ab `No contacts` ki jagah `Found` hoti hai (form bhi ek contact hai).
+- **Test (headless Chrome, mocked websites):** 23 form-classification cases pass; purana (v3.2) aur naya engine 42 scans (3 modes x 14 mock sites) par compare kiye: emails, social, contact page, address, notes sab same. Sirf `+` hata aur form-only site ka status `Found` hua. Asli websites par live test nahi hua (yahan network nahi tha).
+
+## H. v3.7.5 source audit and v3.8.0 discovery feature
+
+### Audit findings
+
+- **Privacy — existing telemetry:** `vefogix-usage.js` obtains the signed-in Chrome account email and sends it, the extension/install identifiers, version, and usage events to Vefogix Studio. The extension also has `identity` / `identity.email` permissions. The telemetry does not include scanned contact data, but this identity transfer is worth making explicit to users.
+- **Privacy — existing favicon requests:** the old results table requests each domain's favicon from Google's `s2/favicons` endpoint. That sends the scanned domain to Google; lazy loading reduces requests but does not remove this disclosure.
+- **Accuracy — existing engine error handling:** v3.8.1 now exposes unexpected crawl, browser-render, MX, page-crawl, and site-discovery exceptions in the result notes and `Scan errors` export field. Ordinary network failures and blocked pages can still result in partial data and must be checked at their sources.
+- **Robustness — fixed in v3.8.0:** `readBody()` previously appended an entire streamed chunk before checking the byte cap. A server sending a chunk larger than the cap could exceed the intended memory limit. It now truncates each chunk to the remaining allowance.
+- **Browser side effects — existing renderer:** the rendered-page helper clicks controls whose text resembles “show/reveal phone/email/contact.” This may activate page behavior; the normal Fast mode does not use this renderer.
+- Third-party minified libraries (`xlsx.full.min.js`, `vendor/libphonenumber-max.js`) were treated as dependencies, not manually audited line-by-line. Their bundled license files remain present.
+
+### v3.8.0: query-driven opportunity discovery
+
+- A separate **Guest-post opportunity finder** accepts one Google query per line and includes all **52** query examples supplied for Malaysia and Austria.
+- Each query is opened in one background browser tab at a time; up to 10 organic result pages are read per query. Results are deduplicated by hostname and explicit non-default port, and capped at 250 unique sites (default 100).
+- Localhost, reserved development hostnames, and IP-literal result URLs are excluded. The crawler also validates every URL before fetching it and does not follow HTTP redirects in discovery mode. Hostname checks cannot guarantee that a public-looking domain resolves to a public IP address.
+- Each discovered site is scanned using the existing Fast / Smart / Deep crawl budgets. Browser rendering is disabled for this untrusted-result workflow because browser tabs follow redirects; JavaScript-only pages may therefore be missed. The table shows the matched opportunity page, public emails, phones, WhatsApp, contact page/form, social profiles, scan status, and links to the recorded evidence pages. Primary contact values use dark-green highlighting; low-confidence values remain visually distinct.
+- Search terms and collected contacts are not added to usage telemetry. Google receives the search query as part of normal Google Search; the existing Vefogix telemetry behavior above is unchanged.
+- Google verification/consent pages stop the query sequence and are shown for manual handling; the feature does not attempt to bypass them. The .xlsx export preserves the search page and contact-evidence URLs.
+- **Accuracy caveat:** search ranking, site availability, hidden JavaScript content, and the existing extractor mean completeness or 100% accuracy cannot be guaranteed. Verify each contact at its linked source before use.
+
+### Validation
+
+- `node --check app.js` and `node --check engine.js`; manifest JSON parsed successfully.
+- Mock checks covered organic-result filtering/deduplication, verification-page stop, search-tab cleanup/cancellation, candidate-row structure/safe text rendering, 52 presets, HTML ID wiring, and the streamed-body cap.
+- Google and target-site behavior were not exercised in a live Chrome extension session, so the first live run should be a small query batch.
+
+## I. v3.8.1 code-review fixes
+
+- Discovery now starts the crawler from the complete matched result URL, preserving its scheme, port, path, and query string. Distinct non-default ports remain separate site candidates.
+- The discovery crawler uses manual redirect handling and reports blocked redirects. Browser rendering is disabled for this untrusted-result workflow because browser tabs follow redirects before the destination can be checked; Smart/Deep scans can therefore miss JavaScript-only pages. The existing domain-input scanner retains its prior redirect and rendering behavior.
+- Discovery input validation rejects IP-literal and reserved/local hostnames before a scan starts. This is hostname-level protection; extension JavaScript cannot guarantee that a public-looking hostname resolves to a public IP address.
+- Unexpected engine exceptions are retained (bounded to ten details) in the result notes and exported `Scan errors` field instead of being silently discarded.
+- Validation includes syntax/manifest checks and mock tests for manual redirect blocking, exact URL preservation, and surfaced scan errors. No live Chrome/network test was performed.
+
+## J. v3.8.2 tool selector
+
+- Added a two-button tool selector for the existing domain scanner and guest-post opportunity finder. Only the selected tool's panels are shown; the domain scanner remains the default.
+- The selection is disabled while either tool is running so its progress and stop controls cannot be hidden mid-run. Switching tools preserves each tool's current inputs and results.
+- UI behavior was checked in the browser: each selection displays its panel and hides the other.
+
+## K. v3.8.3 discovery and keyword scanning
+
+- The guest-post finder now stops after Google SERP collection and lists unique domains with their source query and result page. Users can copy the full domain list, copy one domain, export an XLSX, or merge the domains into the Domain Finder input without overwriting existing entries. Collection is capped at 10 organic results per query and 1,000 unique domains per run; Google verification stops the run rather than being bypassed.
+- The Domain Finder now starts with the supplied guest-post phrases and allows users to edit/add phrases, one per line. Matching is case-insensitive and punctuation/hyphen tolerant across page URLs, titles, link text, and visible page text. Matching links receive crawl priority within the selected mode's existing page/time budget.
+- Emails extracted from a matching page are marked dark green. Their matching phrases and source URLs remain available in the email details popup and contact export. Keyword settings are stored with the run and restored for resume/retry; old saved runs use the defaults.
+- These changes do not guarantee complete or error-free results: Google only exposes a limited SERP, sites may block crawling or render content dynamically, and the engine's page/time budgets still apply. Verify emails and contact details at their source before outreach. No live Google/network test was performed.
+
+## L. v3.8.4 accuracy review fixes
+
+- Matching phrases in a crawl link's text or URL now travel with that candidate page. Emails extracted on its destination page retain the match and the actual source link URL, including during browser-rendered extraction; the email details popup and export show where the phrase matched.
+- Removed the silent 20-main / 10-low email display limit so extracted email addresses and their keyword evidence remain available in results and export.
+- Low-confidence email tooltips now distinguish metadata-only extraction from low-confidence visible text. The Deep mode label says “most thorough” rather than promising maximum accuracy.
+- If the page, request, or time budget stops traversal while queued work remains, the result notes disclose that unvisited pages may contain more results.
+- Accuracy is still bounded by search result limits, site availability, rendering, and the selected crawl budget; the tool cannot guarantee 100% accuracy or completeness. Verify each contact at its linked source.
+
+## M. v3.8.5 Google discovery reliability
+
+- Google verification no longer immediately terminates a batch. The challenged Google tab is brought forward and the run polls for manual completion for up to five minutes; the user can cancel with Stop. If the check times out or the tab is closed/navigated away, the extension reports the issue and preserves any domains already collected. It does not automate or bypass verification.
+- Discovery now supports a selectable 1-10 SERP pages per query (10 organic results requested per page), defaulting to ten pages. It supports up to 100 unique input queries per run and still enforces the user-selected unique-domain cap (maximum 1,000). Google may return fewer results, omit later pages, or require additional verification; collecting every result in Google is not guaranteed.
+- Queries and pages remain sequential to limit request bursts. The UI explains the ceilings and expected CAPTCHA wait. A 52-query batch is accepted; at the default ten pages it can request up to 5,200 organic result entries before deduplication, subject to Google's response and the 1,000-domain cap.
+- Validation uses mocked Chrome tab/scripting APIs for pagination, a verification page that resolves after manual intervention, cancellation, and timeout handling. No live Google search was performed.

@@ -1,0 +1,624 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Contact Details Finder Pro</title>
+  <link rel="icon" type="image/png" sizes="32x32" href="icons/icon32.png">
+  <link rel="icon" type="image/png" sizes="16x16" href="icons/icon16.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div class="page">
+    <!-- Top Header & App Branding -->
+    <header class="top-header">
+      <div class="brand-section">
+        <img class="logo-badge" src="icons/icon128.png" alt="" width="48" height="48" title="Contact Details Finder Pro">
+        <div class="brand-titles">
+          <div class="title-row">
+            <h1>Contact Details Finder</h1>
+            <span class="pro-badge">v3.8.5 Pro</span>
+          </div>
+          <p class="tagline">Find contact details and guest-post opportunities, with source-linked results</p>
+        </div>
+      </div>
+
+      <div class="header-controls">
+        <!-- Custom Mode Select Dropdown -->
+        <div class="custom-select-wrapper" id="custom-select-mode">
+          <button type="button" class="custom-select-trigger" id="mode-trigger" aria-haspopup="listbox" aria-expanded="false">
+            <span class="select-icon-preview" id="mode-icon-preview">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"></path>
+              </svg>
+            </span>
+            <span class="select-label-text" id="mode-label-text">Smart (recommended)</span>
+            <svg class="chevron-icon" viewBox="0 0 20 20" fill="currentColor">
+              <path fill-rule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clip-rule="evenodd"></path>
+            </svg>
+          </button>
+
+          <div class="custom-dropdown-panel" id="mode-panel" role="listbox">
+            <div class="dropdown-header-label">Extraction Engine Mode</div>
+            <div class="custom-dropdown-option is-selected" data-value="smart" role="option" aria-selected="true">
+              <div class="opt-icon-box smart-icon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="m12 3-1.912 5.813a2 2 0 0 1-1.275 1.275L3 12l5.813 1.912a2 2 0 0 1 1.275 1.275L12 21l1.912-5.813a2 2 0 0 1 1.275-1.275L21 12l-5.813-1.912a2 2 0 0 1-1.275-1.275L12 3Z"></path>
+                </svg>
+              </div>
+              <div class="opt-meta">
+                <div class="opt-title">Smart <span class="opt-badge">Recommended</span></div>
+                <div class="opt-desc">HTTP first; opens a background tab only for JS-only or bot-protected sites</div>
+              </div>
+              <svg class="opt-check" viewBox="0 0 20 20" fill="currentColor">
+                <path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"></path>
+              </svg>
+            </div>
+
+            <div class="custom-dropdown-option" data-value="fast" role="option" aria-selected="false">
+              <div class="opt-icon-box fast-icon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"></polygon>
+                </svg>
+              </div>
+              <div class="opt-meta">
+                <div class="opt-title">Fast (No tabs)</div>
+                <div class="opt-desc">HTTP only, 20 domains in parallel. Best for 1000+ lists</div>
+              </div>
+              <svg class="opt-check" viewBox="0 0 20 20" fill="currentColor">
+                <path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"></path>
+              </svg>
+            </div>
+
+            <div class="custom-dropdown-option" data-value="deep" role="option" aria-selected="false">
+              <div class="opt-icon-box deep-icon">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="12" cy="12" r="10"></circle>
+                  <line x1="22" y1="12" x2="18" y2="12"></line>
+                  <line x1="6" y1="12" x2="2" y2="12"></line>
+                  <line x1="12" y1="6" x2="12" y2="2"></line>
+                  <line x1="12" y1="22" x2="12" y2="18"></line>
+                </svg>
+              </div>
+              <div class="opt-meta">
+                <div class="opt-title">Deep (most thorough)</div>
+                <div class="opt-desc">Always reads sitemaps & WP-JSON, more pages, browser tabs when no email found</div>
+              </div>
+              <svg class="opt-check" viewBox="0 0 20 20" fill="currentColor">
+                <path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"></path>
+              </svg>
+            </div>
+          </div>
+
+          <!-- Synchronized Native Select (Retained for programmatic compatibility) -->
+          <select id="mode" class="visually-hidden" tabindex="-1" aria-hidden="true">
+            <option value="smart" selected>Smart (recommended)</option>
+            <option value="fast">Fast (no tabs)</option>
+            <option value="deep">Deep (most thorough)</option>
+          </select>
+        </div>
+
+        <!-- Light/Dark Mode Theme Toggle Button -->
+        <button type="button" class="icon-btn" id="theme-toggle" title="Toggle Light/Dark Theme" aria-label="Toggle Light/Dark Theme">
+          <svg class="theme-icon-dark" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="5"></circle>
+            <line x1="12" y1="1" x2="12" y2="3"></line>
+            <line x1="12" y1="21" x2="12" y2="23"></line>
+            <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+            <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+            <line x1="1" y1="12" x2="3" y2="12"></line>
+            <line x1="21" y1="12" x2="23" y2="12"></line>
+            <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+            <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+          </svg>
+          <svg class="theme-icon-light" width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
+            <path d="M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.389 5.389 0 0 1-4.4 2.26 5.403 5.403 0 0 1-3.14-9.8c-.44-.06-.9-.1-1.36-.1z"></path>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <div class="tool-picker">
+      <p class="tool-picker-label">Choose a tool</p>
+      <div class="tool-selector" role="group" aria-label="Choose a tool">
+        <button type="button" class="tool-option" id="tool-domain-scanner" aria-pressed="true">
+          <span>Domain contact finder</span>
+          <small>Scan domains you already have</small>
+        </button>
+        <button type="button" class="tool-option" id="tool-opportunity-finder" aria-pressed="false">
+          <span>Guest-post opportunity finder</span>
+          <small>Discover sites from search queries</small>
+        </button>
+      </div>
+    </div>
+
+    <!-- Unfinished saved scan (shown on load after a closed/crashed tab) -->
+    <section class="card resume-banner" id="resume-banner" data-tool-panel="domains" hidden>
+      <div class="resume-icon">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="1 4 1 10 7 10"></polyline>
+          <path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"></path>
+        </svg>
+      </div>
+      <div class="resume-text">
+        <div class="resume-title">Unfinished scan found · <b id="resume-done">0</b> / <b id="resume-total">0</b> domains done</div>
+        <div class="resume-sub"><span id="resume-meta"></span> · Resume scans only the <b id="resume-left">0</b> domains left</div>
+      </div>
+      <div class="resume-actions">
+        <button type="button" class="btn-ghost" id="discard" title="Delete the saved scan and its results">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="3 6 5 6 21 6"></polyline>
+            <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+          </svg>
+          <span>Discard</span>
+        </button>
+        <button type="button" class="btn-primary" id="resume" title="Continue with the domains that have no result yet">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="5 3 19 12 5 21 5 3"></polygon>
+          </svg>
+          <span>Resume</span>
+        </button>
+      </div>
+    </section>
+
+    <section class="card opportunity-card tool-panel-hidden" id="opportunity-finder" data-tool-panel="opportunities">
+      <div class="opportunity-heading">
+        <div>
+          <h2>Guest-post opportunity finder</h2>
+          <p>Search Google queries and collect unique website domains from the organic results. Send the domains to Domain Finder to scan contact details.</p>
+        </div>
+        <span class="opportunity-limit">Up to 100 organic results per query</span>
+      </div>
+      <div class="opportunity-controls">
+        <label class="opportunity-query-label" for="op-queries">Google queries <span id="op-query-count">0 queries</span></label>
+        <textarea id="op-queries" spellcheck="false" placeholder='"wellness" "guest post" site:.my&#10;"Guest Post" "Health" site:.at&#10;inurl:write-for-us health site:.at'></textarea>
+        <div class="opportunity-actions">
+          <button type="button" class="mini-btn" id="op-load-samples" title="Load the query examples you provided">
+            <span>Load 52 suggested queries</span>
+          </button>
+          <label class="op-limit-control" for="op-max-sites">Max unique domains
+          <input id="op-max-sites" type="number" min="1" max="1000" value="1000">
+          </label>
+          <label class="op-limit-control" for="op-serp-pages">SERP pages per query (1-10)
+          <input id="op-serp-pages" type="number" min="1" max="10" value="10">
+          </label>
+          <button type="button" class="btn-primary" id="op-start">
+            <span>Search &amp; find domains</span>
+          </button>
+          <button type="button" class="btn-danger" id="op-stop" disabled>
+            <span>Stop discovery</span>
+          </button>
+          <button type="button" class="mini-btn" id="op-copy" disabled>
+            <span>Copy domains</span>
+          </button>
+          <button type="button" class="mini-btn" id="op-send" disabled>
+            <span>Use in Domain Finder</span>
+          </button>
+          <button type="button" class="btn-excel" id="op-export" disabled>
+            <span>Export domains .xlsx</span>
+          </button>
+        </div>
+        <p class="opportunity-notice">Up to 100 queries per run (512 characters each); each selected SERP page returns up to 10 organic results (up to 100 per query). The tool searches sequentially, deduplicates domains, and stops at your unique-domain cap. If Google asks for verification, solve it in the active Google tab; discovery waits up to 5 minutes. Use Stop to cancel. Google may still limit results or require more verification.</p>
+        <div class="opportunity-progress" role="progressbar" aria-label="Opportunity discovery progress" aria-valuemin="0" aria-valuemax="100">
+          <i id="op-progress-fill"></i>
+        </div>
+        <div class="opportunity-status" id="op-status" role="status" aria-live="polite">Ready. Load the suggested queries or paste one query per line.</div>
+      </div>
+      <div class="tw opportunity-table-wrap">
+        <table class="opportunity-table">
+          <thead>
+            <tr>
+              <th>Search query</th>
+              <th>Website</th>
+              <th>Search result page</th>
+              <th>Copy</th>
+            </tr>
+          </thead>
+          <tbody id="op-rows"></tbody>
+        </table>
+        <div class="opportunity-empty" id="op-empty">Your discovered domains and their Google result pages will appear here.</div>
+      </div>
+    </section>
+
+    <!-- Domain Input & Control Center -->
+    <section class="card input-card" data-tool-panel="domains">
+      <div class="input-grid">
+        <!-- Textarea Workspace -->
+        <div class="textarea-workspace">
+          <div class="textarea-header-bar">
+            <div class="input-label-group">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <line x1="8" y1="6" x2="21" y2="6"></line>
+                <line x1="8" y1="12" x2="21" y2="12"></line>
+                <line x1="8" y1="18" x2="21" y2="18"></line>
+                <line x1="3" y1="6" x2="3.01" y2="6"></line>
+                <line x1="3" y1="12" x2="3.01" y2="12"></line>
+                <line x1="3" y1="18" x2="3.01" y2="18"></line>
+              </svg>
+              <span>Target Domains List</span>
+            </div>
+            <div class="textarea-actions">
+              <button type="button" class="mini-btn" id="load-sample" title="Insert 6 sample high-traffic domains for testing">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                  <polyline points="14 2 14 8 20 8"></polyline>
+                  <line x1="12" y1="18" x2="12" y2="12"></line>
+                  <line x1="9" y1="15" x2="15" y2="15"></line>
+                </svg>
+                <span>Load Sample</span>
+              </button>
+              <button type="button" class="mini-btn" id="btn-clear-input" title="Clear domains textarea">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <line x1="18" y1="6" x2="6" y2="18"></line>
+                  <line x1="6" y1="6" x2="18" y2="18"></line>
+                </svg>
+                <span>Clear</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="textarea-container" id="domains-wrapper">
+            <textarea id="domains" spellcheck="false" placeholder="Paste domains (one per line):&#10;stripe.com&#10;shopify.com&#10;https://www.airbnb.com/&#10;github.com"></textarea>
+            
+            <!-- Drag & Drop visual overlay -->
+            <div class="drop-overlay" id="drop-overlay">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+                <polyline points="17 8 12 3 7 8"></polyline>
+                <line x1="12" y1="3" x2="12" y2="15"></line>
+              </svg>
+              <div><strong>Drop your domain file here</strong></div>
+              <div style="font-size: 12px; color: var(--text-muted)">Supports .txt and .csv lists</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Action Sidebar -->
+        <div class="action-sidebar">
+          <div class="counter-badge-card">
+            <span>List Status:</span>
+            <span id="count" class="counter-pill">One domain per line</span>
+          </div>
+
+          <!-- Optional email domain check: off by default, because it sends the found email domains to Cloudflare's DNS -->
+          <button type="button" class="switch-row" id="mx-toggle" role="switch" aria-checked="false"
+            title="Looks up each found email domain's mail server (MX) at Cloudflare DNS-over-HTTPS, so those domains are sent to Cloudflare. Emails on domains that can't receive mail move to the low-confidence list.">
+            <span class="switch-text">
+              <span class="switch-title">Verify email domains</span>
+              <span class="switch-sub">MX lookup via Cloudflare DNS</span>
+            </span>
+            <span class="switch-track" aria-hidden="true"><span class="switch-knob"></span></span>
+          </button>
+
+          <button id="start" class="btn-primary" title="Launch extraction crawler (Ctrl + Enter)">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="5 3 19 12 5 21 5 3"></polygon>
+            </svg>
+            <span>Find Contacts</span>
+          </button>
+
+          <button id="stop" class="btn-danger" disabled title="Cancel running extraction">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="6" y="6" width="12" height="12" rx="2"></rect>
+            </svg>
+            <span>Stop Scan</span>
+          </button>
+
+          <label class="btn btn-upload" title="Import domains from local .txt or .csv">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="17 8 12 3 7 8"></polyline>
+              <line x1="12" y1="3" x2="12" y2="15"></line>
+            </svg>
+            <span>Upload .txt / .csv</span>
+            <input type="file" id="file" accept=".txt,.csv" hidden>
+          </label>
+
+          <button id="clear" class="btn-ghost" title="Reset all input domains and scan table results">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="3 6 5 6 21 6"></polyline>
+              <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+            </svg>
+            <span>Clear All</span>
+          </button>
+
+          <div class="sidebar-hint">Tip: Press <strong>Ctrl + Enter</strong> to start scan</div>
+        </div>
+      </div>
+      <details class="keyword-settings">
+        <summary>Guest-post page keywords <span>Default phrases are ready; add or remove lines as needed</span></summary>
+        <div class="keyword-settings-body">
+          <label for="contact-keywords">One keyword or phrase per line</label>
+          <textarea id="contact-keywords" rows="5" spellcheck="false" aria-describedby="keyword-help"></textarea>
+          <p id="keyword-help">The scanner prioritizes pages whose URL, title, link text, or visible text matches these phrases. Emails found on matching pages are highlighted dark green. Each scan still follows its selected page limit.</p>
+        </div>
+      </details>
+    </section>
+
+    <!-- Stats Dashboard Metric Cards -->
+    <section class="stats-grid" data-tool-panel="domains">
+      <div class="stat-card stat-done">
+        <div class="stat-top-row">
+          <span class="stat-label">Scanned</span>
+          <div class="stat-icon-wrap">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="10"></circle>
+              <line x1="2" y1="12" x2="22" y2="12"></line>
+              <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"></path>
+            </svg>
+          </div>
+        </div>
+        <b id="s-done" class="stat-value">0</b>
+        <span class="stat-subtext">Domains processed</span>
+      </div>
+
+      <div class="stat-card stat-found">
+        <div class="stat-top-row">
+          <span class="stat-label">With Contacts</span>
+          <div class="stat-icon-wrap">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"></path>
+              <polyline points="22 4 12 14.01 9 11.01"></polyline>
+            </svg>
+          </div>
+        </div>
+        <b id="s-found" class="stat-value">0</b>
+        <span class="stat-subtext">Verified leads discovered</span>
+      </div>
+
+      <div class="stat-card stat-mail">
+        <div class="stat-top-row">
+          <span class="stat-label">Emails</span>
+          <div class="stat-icon-wrap">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"></path>
+              <polyline points="22,6 12,13 2,6"></polyline>
+            </svg>
+          </div>
+        </div>
+        <b id="s-mail" class="stat-value">0</b>
+        <span class="stat-subtext">Direct email inboxes</span>
+      </div>
+
+      <div class="stat-card stat-tel">
+        <div class="stat-top-row">
+          <span class="stat-label">Phones</span>
+          <div class="stat-icon-wrap">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"></path>
+            </svg>
+          </div>
+        </div>
+        <b id="s-tel" class="stat-value">0</b>
+        <span class="stat-subtext">Telephone numbers</span>
+      </div>
+
+      <div class="stat-card stat-wa">
+        <div class="stat-top-row">
+          <span class="stat-label">WhatsApp</span>
+          <div class="stat-icon-wrap">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor">
+              <path d="M17.472 14.382c-.297-.149-1.758-.867-2.03-.967-.273-.099-.471-.148-.67.15-.197.297-.767.966-.94 1.164-.173.199-.347.223-.644.075-.297-.15-1.255-.463-2.39-1.475-.883-.788-1.48-1.761-1.653-2.059-.173-.297-.018-.458.13-.606.134-.133.298-.347.446-.52.149-.174.198-.298.298-.497.099-.198.05-.371-.025-.52-.075-.149-.669-1.612-.916-2.207-.242-.579-.487-.5-.669-.51-.173-.008-.371-.01-.57-.01-.198 0-.52.074-.792.372-.272.297-1.04 1.016-1.04 2.479 0 1.462 1.065 2.875 1.213 3.074.149.198 2.096 3.2 5.077 4.487.709.306 1.262.489 1.694.625.712.227 1.36.195 1.871.118.571-.085 1.758-.719 2.006-1.413.248-.694.248-1.289.173-1.413-.074-.124-.272-.198-.57-.347m-5.421 7.403h-.004a9.87 9.87 0 01-5.031-1.378l-.361-.214-3.741.982.998-3.648-.235-.374a9.86 9.86 0 01-1.51-5.26c.001-5.45 4.436-9.884 9.888-9.884 2.64 0 5.122 1.03 6.988 2.898a9.825 9.825 0 012.893 6.994c-.003 5.45-4.437 9.884-9.885 9.884m8.413-18.297A11.815 11.815 0 0012.05 0C5.495 0 .16 5.335.157 11.892c0 2.096.547 4.142 1.588 5.945L.057 24l6.305-1.654a11.882 11.882 0 005.683 1.448h.005c6.554 0 11.89-5.335 11.893-11.893a11.821 11.821 0 00-3.48-8.413Z"/>
+            </svg>
+          </div>
+        </div>
+        <b id="s-wa" class="stat-value">0</b>
+        <span class="stat-subtext">Direct WhatsApp lines</span>
+      </div>
+    </section>
+
+    <!-- Results Table Section -->
+    <section class="card results-card" data-tool-panel="domains">
+      <div class="results-toolbar">
+        <!-- Search Input -->
+        <div class="custom-search-box">
+          <svg class="search-icon-inside" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="8"></circle>
+            <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+          </svg>
+          <input id="q" type="search" placeholder="Search domain, email, phone...">
+          <button type="button" class="search-clear-btn" id="q-clear" title="Clear search">✕</button>
+        </div>
+
+        <!-- Custom Filter Dropdown (Zero Default UI) -->
+        <div class="custom-select-wrapper" id="custom-select-f">
+          <button type="button" class="custom-select-trigger" id="filter-trigger" aria-haspopup="listbox" aria-expanded="false">
+            <span class="filter-dot filter-dot-all" id="filter-dot-preview"></span>
+            <span class="select-label-text" id="filter-label-text">All Results</span>
+            <svg class="chevron-icon" viewBox="0 0 20 20" fill="currentColor">
+              <path fill-rule="evenodd" d="M5.23 7.21a.75.75 0 011.06.02L10 11.168l3.71-3.938a.75.75 0 111.08 1.04l-4.25 4.5a.75.75 0 01-1.08 0l-4.25-4.5a.75.75 0 01.02-1.06z" clip-rule="evenodd"></path>
+            </svg>
+          </button>
+
+          <div class="custom-dropdown-panel" id="filter-panel" role="listbox">
+            <div class="dropdown-header-label">Filter By Contact Status</div>
+            <div class="custom-dropdown-option is-selected" data-value="all" role="option" aria-selected="true">
+              <span class="filter-dot filter-dot-all"></span>
+              <div class="opt-meta">
+                <div class="opt-title">All Results</div>
+                <div class="opt-desc">Display every scanned domain row</div>
+              </div>
+              <svg class="opt-check" viewBox="0 0 20 20" fill="currentColor">
+                <path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"></path>
+              </svg>
+            </div>
+
+            <div class="custom-dropdown-option" data-value="Found" role="option" aria-selected="false">
+              <span class="filter-dot filter-dot-found"></span>
+              <div class="opt-meta">
+                <div class="opt-title">Found</div>
+                <div class="opt-desc">At least one email, phone, WhatsApp number or contact form</div>
+              </div>
+              <svg class="opt-check" viewBox="0 0 20 20" fill="currentColor">
+                <path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"></path>
+              </svg>
+            </div>
+
+            <div class="custom-dropdown-option" data-value="Partial" role="option" aria-selected="false">
+              <span class="filter-dot filter-dot-part"></span>
+              <div class="opt-meta">
+                <div class="opt-title">Partial</div>
+                <div class="opt-desc">Only a contact page, social links or address (no email / phone / form)</div>
+              </div>
+              <svg class="opt-check" viewBox="0 0 20 20" fill="currentColor">
+                <path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"></path>
+              </svg>
+            </div>
+
+            <div class="custom-dropdown-option" data-value="No contacts" role="option" aria-selected="false">
+              <span class="filter-dot filter-dot-none"></span>
+              <div class="opt-meta">
+                <div class="opt-title">No contacts</div>
+                <div class="opt-desc">Site online but no public contact data found</div>
+              </div>
+              <svg class="opt-check" viewBox="0 0 20 20" fill="currentColor">
+                <path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"></path>
+              </svg>
+            </div>
+
+            <div class="custom-dropdown-option" data-value="Unreachable" role="option" aria-selected="false">
+              <span class="filter-dot filter-dot-bad"></span>
+              <div class="opt-meta">
+                <div class="opt-title">Unreachable</div>
+                <div class="opt-desc">Offline, DNS error or Cloudflare challenge</div>
+              </div>
+              <svg class="opt-check" viewBox="0 0 20 20" fill="currentColor">
+                <path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"></path>
+              </svg>
+            </div>
+
+            <div class="custom-dropdown-option" data-value="Stopped" role="option" aria-selected="false">
+              <span class="filter-dot filter-dot-stop"></span>
+              <div class="opt-meta">
+                <div class="opt-title">Stopped</div>
+                <div class="opt-desc">Not scanned yet: run was stopped or the tab closed</div>
+              </div>
+              <svg class="opt-check" viewBox="0 0 20 20" fill="currentColor">
+                <path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"></path>
+              </svg>
+            </div>
+          </div>
+
+          <!-- Synchronized Native Select -->
+          <select id="f" class="visually-hidden" tabindex="-1" aria-hidden="true">
+            <option value="all">All</option>
+            <option value="Found">Found</option>
+            <option value="Partial">Partial</option>
+            <option value="No contacts">No contacts</option>
+            <option value="Unreachable">Unreachable</option>
+            <option value="Stopped">Stopped</option>
+          </select>
+        </div>
+
+        <!-- Live Scan Status Indicator -->
+        <div class="status-indicator-pill" id="stat-pill">
+          <span class="pulse-dot" id="stat-dot"></span>
+          <span id="stat">Ready</span>
+        </div>
+
+        <div class="toolbar-gap"></div>
+
+        <!-- Export Action Buttons -->
+        <div class="export-actions">
+          <button id="retry" class="btn-retry" hidden title="Scan only the Unreachable and Stopped rows again, in the same mode">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="23 4 23 10 17 10"></polyline>
+              <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+            </svg>
+            <span>Retry failed</span>
+            <span class="retry-count" id="retry-count">0</span>
+          </button>
+
+          <button id="csv" disabled title="Export all scanned results to CSV">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+              <polyline points="14 2 14 8 20 8"></polyline>
+              <line x1="8" y1="13" x2="16" y2="13"></line>
+              <line x1="8" y1="17" x2="16" y2="17"></line>
+            </svg>
+            <span>CSV</span>
+          </button>
+
+          <button id="dl" class="btn-excel" disabled title="Download formatted Microsoft Excel (.xlsx) file">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+              <polyline points="14 2 14 8 20 8"></polyline>
+              <path d="M8 13l3 4 3-4"></path>
+            </svg>
+            <span>Download .xlsx</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- Animated Progress Bar -->
+      <div class="prog-container"><i id="fill" class="prog-fill"></i></div>
+
+      <!-- Data Table -->
+      <div class="tw">
+        <table>
+          <thead>
+            <tr>
+              <th>Domain</th>
+              <th>Status</th>
+              <th>Emails</th>
+              <th>Contact Form</th>
+              <th>Social</th>
+              <th>Phones</th>
+              <th>WhatsApp</th>
+              <th>Contact Page</th>
+              <th>Address</th>
+              <th>Notes</th>
+            </tr>
+          </thead>
+          <tbody id="rows"></tbody>
+        </table>
+
+        <!-- Modern Empty State -->
+        <div id="empty">
+          <div class="empty-graphic-box">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="11" cy="11" r="8"></circle>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+              <line x1="11" y1="8" x2="11" y2="14"></line>
+              <line x1="8" y1="11" x2="14" y2="11"></line>
+            </svg>
+          </div>
+          <div class="empty-title">No Scan Results Yet</div>
+          <div class="empty-subtext">Paste domains in the input box above or click below to test with sample domains. All emails, phones, and social networks will appear here in real time.</div>
+          <button type="button" class="btn" id="empty-load-demo" style="margin-top: 6px;">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <polygon points="5 3 19 12 5 21 5 3"></polygon>
+            </svg>
+            <span>Try Sample Domains</span>
+          </button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <p style="margin:18px auto 26px;max-width:720px;text-align:center;font-size:11.5px;opacity:.65">Usage counts (a scan ran, how many domains - never the domains or the contacts found) are shared with Vefogix Studio, with your Chrome profile's email, so your team sees who uses the tool.</p>
+
+  <!-- Toast Notification Pill -->
+  <div id="toast" role="status" aria-live="polite">
+    <svg class="toast-ok" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+      <polyline points="20 6 9 17 4 12"></polyline>
+    </svg>
+    <svg class="toast-warn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+      <circle cx="12" cy="12" r="10"></circle>
+      <line x1="12" y1="8" x2="12" y2="12"></line>
+      <line x1="12" y1="16" x2="12.01" y2="16"></line>
+    </svg>
+    <span id="toast-text"></span>
+  </div>
+
+  <script src="xlsx.full.min.js"></script>
+  <script src="vendor/libphonenumber-max.js"></script>
+  <script src="tlds.js"></script>
+  <script src="engine.js"></script>
+  <script src="vefogix-usage.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
