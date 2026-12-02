@@ -1583,7 +1583,18 @@ function updateOpportunityQueryCount() {
 }
 
 function setOpportunityStatus(text) {
-  $('op-status').textContent = text;
+  let status = $('op-status');
+  if (!status) {
+    const progress = document.querySelector('.opportunity-progress');
+    if (!progress) throw new Error('Opportunity status is unavailable: missing progress indicator.');
+    status = document.createElement('div');
+    status.id = 'op-status';
+    status.className = 'opportunity-status';
+    status.setAttribute('role', 'status');
+    status.setAttribute('aria-live', 'polite');
+    progress.insertAdjacentElement('afterend', status);
+  }
+  status.textContent = text;
 }
 
 function setOpportunityProgress(value) {
@@ -1935,9 +1946,10 @@ async function discoverOpportunities() {
   const signal = opportunityCtl.signal;
   let searchError = '', queriesCompleted = 0, reachedLimit = false;
   setOpportunityRunning(true);
-  VefogixUsage.track('opportunity-search', queries.length);
 
   try {
+    setOpportunityStatus('Starting Google search…');
+    VefogixUsage.track('opportunity-search', queries.length);
     for (let i = 0; i < queries.length && !signal.aborted; i++) {
       const query = queries[i];
       let completedPages = 0;
