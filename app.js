@@ -12,6 +12,12 @@ const MAX_OPPORTUNITY_QUERIES = 100;
 const MAX_SERP_PAGES = 10;
 const GOOGLE_RESULTS_PER_PAGE = 10;
 const GOOGLE_VERIFICATION_WAIT_MS = 5 * 60 * 1000;
+const GOOGLE_PAGE_TIMEOUT_MS = 30000;
+const MAX_QUERY_RETRIES = 2;                 // extra attempts for a query that hit a transient error
+const GOOGLE_PAGE_PAUSE_MS = [2000, 4500];   // pause between result pages (randomised: fewer captchas than a fixed 0.9 s)
+const GOOGLE_QUERY_PAUSE_MS = [4000, 8000];  // pause between queries
+const GOOGLE_RETRY_PAUSE_MS = [5000, 9000];
+const jitter = range => range[0] + Math.random() * (range[1] - range[0]);
 
 function selectTool(tool) {
   document.querySelectorAll('[data-tool-panel]').forEach(panel => {
@@ -39,7 +45,10 @@ const SOCL = {
   threads: 'Threads'
 };
 
-const norm = s => s.trim().toLowerCase().replace(/^[a-z]+:\/\//, '').replace(/^www\./, '').split(/[\/?#\s,;]/)[0];
+// norm() = the matching key (www. dropped, so www.acme.com and acme.com are one site);
+// hostOf() = the domain exactly as typed, www. kept: that is what the scan and the results show.
+const hostOf = s => String(s).trim().toLowerCase().replace(/^[a-z]+:\/\//, '').split(/[\/?#\s,;]/)[0].replace(/:\d+$/, '').replace(/\.$/, '');
+const norm = s => hostOf(s).replace(/^www\./, '');
 const has = x => x && x.status === 'Found';
 const isHttp = u => /^https?:\/\//i.test(u || '');
 const RESULT_EDITS_KEY = 'cdf_result_edits_v1';
@@ -347,11 +356,11 @@ const store = (() => {
 // ---- UI Controller & Micro-Interactions ----
 
 function parseList() {
-  const out = new Set();
-  $('domains').value.split(/\n/).map(norm).forEach(d => {
-    if (/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(d)) out.add(d);
+  const out = new Map(); // key (no www.) -> domain as typed; the first spelling wins
+  $('domains').value.split(/\n/).map(line => hostOf(line.replace(/["'`]/g, ''))).forEach(d => {
+    if (/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(d) && !out.has(norm(d))) out.set(norm(d), d);
   });
-  return [...out];
+  return [...out.values()];
 }
 
 // warn = true shows an amber alert icon instead of the green check
@@ -387,8 +396,7 @@ function createCopyChip(val, type = 'text') {
   s.appendChild(t);
   s.onclick = e => {
     e.stopPropagation();
-    navigator.clipboard.writeText(val);
-    toast(`Copied: ${val}`);
+    navigator.clipboard.writeText(val).then(() => toast(`Copied: ${val}`), () => toast('Clipboard access is unavailable', true));
   };
   return s;
 }
@@ -956,6 +964,19 @@ async function run() {
 
 // Scans the given row indexes of the current run (all of them, the unfinished ones, or the failed ones)
 async function scanQueue(idx, retry) {
+  // Any unexpected exception must not leave the UI locked in the "running" state
+  try {
+    await scanQueueInner(idx, retry);
+  } catch (e) {
+    if (renderCleanup) { try { await renderCleanup(); } catch (err) { /* ignore */ } renderCleanup = null; }
+    $('stat').textContent = 'Scan error: ' + ((e && e.message) || e);
+    toast('Scan stopped by an unexpected error: ' + ((e && e.message) || e), true);
+    setRunning(false);
+  }
+}
+let renderCleanup = null;
+
+async function scanQueueInner(idx, retry) {
   if (!cur || !idx.length) return;
   const { domains: list, mode, rows } = cur;
   const pageKeywords = Array.isArray(cur.pageKeywords) ? cur.pageKeywords : DEFAULT_CONTACT_KEYWORDS;
@@ -968,6 +989,7 @@ async function scanQueue(idx, retry) {
   if (card.getBoundingClientRect().top > innerHeight - 200) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
   const renderer = mode === 'fast' ? null : CDF.chromeRenderer(3);
+  renderCleanup = renderer ? () => renderer.close() : null;
   const mx = mxOn() ? CDF.mxChecker() : null; // one DNS cache for the whole run
   runCtl = new AbortController();
   // A resume carries on the run's count; a retry counts only the rows it retries
@@ -1007,6 +1029,7 @@ async function scanQueue(idx, retry) {
 
   await Promise.all(Array.from({ length: Math.min(CDF.WORKERS[mode] || 10, idx.length) }, worker));
   if (renderer) await renderer.close();
+  renderCleanup = null;
   await store.flush();
   idx.forEach(k => { if (rows[k].dataset.s === 'Queued') settle(k); });
   stats();
@@ -1676,6 +1699,7 @@ async function scrapeGoogleResults() {
   if (isBlocked()) return { blocked: true, reason: 'Google verification or consent is required.' };
 
   const results = [], seen = new Set();
+  let organicCount = 0;
   const excluded = ['google.com', 'googleusercontent.com', 'youtube.com', 'youtu.be', 'facebook.com', 'instagram.com',
     'linkedin.com', 'pinterest.com', 'tiktok.com', 'twitter.com', 'x.com', 'reddit.com'];
   const isPublicHost = host => host.includes('.') && !host.includes(':') &&
@@ -1684,6 +1708,7 @@ async function scrapeGoogleResults() {
   for (const a of document.querySelectorAll('a')) {
     const h3 = a.querySelector('h3');
     if (!h3) continue;
+    organicCount++;
     let u;
     try { u = new URL(a.href, location.href); } catch (e) { continue; }
     if (u.hostname === location.hostname && u.pathname === '/url') {
@@ -1699,7 +1724,7 @@ async function scrapeGoogleResults() {
     results.push({ url: u.href, title: (h3.innerText || h3.textContent || '').trim().slice(0, 240) });
     if (results.length >= 10) break;
   }
-  return { blocked: false, results };
+  return { blocked: false, results, organicCount };
 }
 
 function isGoogleVerificationPage() {
@@ -1710,14 +1735,29 @@ function isGoogleVerificationPage() {
 
 async function waitForGoogleVerification(tabId, signal) {
   const deadline = Date.now() + GOOGLE_VERIFICATION_WAIT_MS;
+  let pollErrors = 0;
   while (!signal.aborted && Date.now() < deadline) {
-    const tab = await chrome.tabs.get(tabId);
-    if (!tab || typeof tab.url !== 'string' || !/^https:\/\/(?:[a-z0-9-]+\.)*google\.[a-z.]+(?:\/|$)/i.test(tab.url)) {
-      throw new Error('The Google verification tab was closed or navigated away. Discovery stopped.');
+    let tab = null;
+    try { tab = await chrome.tabs.get(tabId); } catch (e) { tab = null; }
+    if (!tab) {
+      const closed = new Error('The Google verification tab was closed. Discovery stopped; collected domains are kept.');
+      closed.code = 'GOOGLE_TAB_CLOSED';
+      throw closed;
+    }
+    if (typeof tab.url === 'string' && tab.url && !/^https:\/\/(?:[a-z0-9-]+\.)*google\.[a-z.]+(?:\/|$)/i.test(tab.url)) {
+      const away = new Error('The Google verification tab navigated away from Google. Discovery stopped; collected domains are kept.');
+      away.code = 'GOOGLE_TAB_CLOSED';
+      throw away;
     }
     if (tab.status === 'complete') {
-      const [check] = await chrome.scripting.executeScript({ target: { tabId }, func: isGoogleVerificationPage });
-      if (check && check.result === false) return;
+      try {
+        const [check] = await chrome.scripting.executeScript({ target: { tabId }, func: isGoogleVerificationPage });
+        pollErrors = 0;
+        if (check && check.result === false) return;
+      } catch (e) {
+        // Google is mid-redirect right after the check is solved ("frame was removed" etc.): keep polling.
+        if (++pollErrors > 30) throw new Error('Could not read the Google tab while waiting for verification: ' + ((e && e.message) || e));
+      }
     }
     await pauseDiscovery(1000, signal);
   }
@@ -1732,10 +1772,21 @@ async function readGoogleResults(tabId, signal, onVerification) {
   let page = injected && injected.result;
   if (!page) throw new Error('Could not read the Google search page.');
   while (page.blocked) {
-    await chrome.tabs.update(tabId, { active: true });
+    try {
+      const shown = await chrome.tabs.update(tabId, { active: true });
+      if (shown && typeof shown.windowId === 'number' && chrome.windows) await chrome.windows.update(shown.windowId, { focused: true, drawAttention: true });
+    } catch (e) { /* the wait loop below reports a closed tab */ }
     onVerification();
     await waitForGoogleVerification(tabId, signal);
-    [injected] = await chrome.scripting.executeScript({ target: { tabId }, func: scrapeGoogleResults });
+    for (let attempt = 0; ; attempt++) {
+      try {
+        [injected] = await chrome.scripting.executeScript({ target: { tabId }, func: scrapeGoogleResults });
+        break;
+      } catch (e) {
+        if (attempt >= 3) throw e;
+        await pauseDiscovery(1000, signal);
+      }
+    }
     page = injected && injected.result;
     if (!page) throw new Error('Could not read the Google search page after verification.');
   }
@@ -1764,7 +1815,7 @@ async function searchGoogle(query, signal, pagesPerQuery, onPage, onResults, onV
       searchUrl.searchParams.set('q', query);
       searchUrl.searchParams.set('num', String(GOOGLE_RESULTS_PER_PAGE));
       if (pageIndex > 0) searchUrl.searchParams.set('start', String(pageIndex * GOOGLE_RESULTS_PER_PAGE));
-      const loaded = waitForTabComplete(tabId, 30000, loadCtl.signal);
+      const loaded = waitForTabComplete(tabId, GOOGLE_PAGE_TIMEOUT_MS, loadCtl.signal);
       try {
         await chrome.tabs.update(tabId, { url: searchUrl.href });
         await loaded;
@@ -1779,14 +1830,15 @@ async function searchGoogle(query, signal, pagesPerQuery, onPage, onResults, onV
         onVerification(pageIndex + 1);
       });
       keepTab = false;
-      const shouldContinue = onResults(Array.isArray(page.results) ? page.results : []);
+      const shouldContinue = onResults(Array.isArray(page.results) ? page.results : [], page.organicCount);
       if (!shouldContinue || pageIndex + 1 >= pagesPerQuery) break;
-      await pauseDiscovery(900, signal);
+      await pauseDiscovery(jitter(GOOGLE_PAGE_PAUSE_MS), signal);
     }
   } finally {
     signal.removeEventListener('abort', abortLoad);
     if (opportunityTabId === tabId) opportunityTabId = null;
-    if (!keepTab) await chrome.tabs.remove(tabId).catch(() => {});
+    // The tab stays open only when verification timed out (so the person can solve it); Stop always cleans up.
+    if (!keepTab || signal.aborted) await chrome.tabs.remove(tabId).catch(() => {});
   }
 }
 
@@ -1812,7 +1864,7 @@ function addOpportunityCandidate(found, query, maxSites) {
   let u;
   try { u = new URL(found.url); } catch (e) { return null; }
   if (!isHttp(u.href) || u.username || u.password) return null;
-  const hostname = u.hostname.toLowerCase().replace(/^www\./, '');
+  const host = u.hostname.toLowerCase(), hostname = host.replace(/^www\./, ''); // host keeps www. for display / Finder
   if (!hostname.includes('.') || hostname.includes(':') || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(hostname) ||
     /(^|\.)((localhost|local|localdomain|internal|intranet|private|test|invalid|example|onion|home|lan|corp|arpa))$/i.test(hostname)) return null;
   const existing = opportunityRecords.find(x => x.domain === hostname);
@@ -1826,6 +1878,7 @@ function addOpportunityCandidate(found, query, maxSites) {
   u.hash = '';
   const record = {
     domain: hostname,
+    host,
     siteUrl: u.origin,
     url: u.href,
     title: found.title || u.href,
@@ -1840,7 +1893,7 @@ function addOpportunityCandidate(found, query, maxSites) {
   siteLink.target = '_blank';
   siteLink.rel = 'noopener noreferrer';
   siteLink.className = 'opportunity-site-link';
-  siteLink.textContent = hostname;
+  siteLink.textContent = host;
   siteCell.appendChild(siteLink);
   const pageCell = row.insertCell();
   const pageLink = document.createElement('a');
@@ -1869,7 +1922,7 @@ function addOpportunityCandidate(found, query, maxSites) {
 }
 
 function getOpportunityDomains() {
-  return [...new Set(opportunityRecords.map(record => record.domain))];
+  return [...new Set(opportunityRecords.map(record => record.host || record.domain))];
 }
 
 async function copyOpportunityDomains() {
@@ -1904,7 +1957,7 @@ function sendOpportunityDomainsToFinder() {
 function exportOpportunityDomains() {
   const rows = opportunityRecords.map(record => ({
     'Search queries': record.queries.join(' | '),
-    Domain: record.domain,
+    Domain: record.host || record.domain,
     Website: record.siteUrl,
     'Search result page': record.url,
     'Page title': record.title
@@ -1945,6 +1998,8 @@ async function discoverOpportunities() {
   opportunityCtl = new AbortController();
   const signal = opportunityCtl.signal;
   let searchError = '', queriesCompleted = 0, reachedLimit = false;
+  const failedQueries = [];
+  const isFatal = e => !!e && (e.code === 'GOOGLE_VERIFY_TIMEOUT' || e.code === 'GOOGLE_TAB_CLOSED' || /needs the extension/.test(e.message || ''));
   setOpportunityRunning(true);
 
   try {
@@ -1952,32 +2007,54 @@ async function discoverOpportunities() {
     VefogixUsage.track('opportunity-search', queries.length);
     for (let i = 0; i < queries.length && !signal.aborted; i++) {
       const query = queries[i];
-      let completedPages = 0;
-      try {
-        await searchGoogle(query, signal, pagesPerQuery,
-          pageNumber => {
-            setOpportunityStatus(`Google query ${i + 1}/${queries.length} · results page ${pageNumber}/${pagesPerQuery}: ${query}`);
-          },
-          found => {
-            found.forEach(item => addOpportunityCandidate(item, query, maxSites));
-            completedPages++;
-            setOpportunityProgress(((i + completedPages / pagesPerQuery) / queries.length) * 100);
-            reachedLimit = opportunityRecords.length >= maxSites;
-            return !reachedLimit;
-          },
-          pageNumber => {
-            setOpportunityStatus(`Google verification required for query ${i + 1}/${queries.length}, page ${pageNumber}. Solve it in the active Google tab; waiting up to 5 minutes. Use Stop to cancel.`);
-          });
-        queriesCompleted++;
-      } catch (e) {
-        if (signal.aborted) break;
-        searchError = (e && e.message) || 'Google search could not be completed.';
-        break;
+      const seenForQuery = new Set();
+      let queryError = null, finished = false;
+      for (let attempt = 0; attempt <= MAX_QUERY_RETRIES && !finished && !signal.aborted; attempt++) {
+        let completedPages = 0;
+        try {
+          if (attempt > 0) {
+            setOpportunityStatus(`Query ${i + 1}/${queries.length} hit a temporary problem (${queryError.message}). Retrying (${attempt}/${MAX_QUERY_RETRIES})…`);
+            await pauseDiscovery(jitter(GOOGLE_RETRY_PAUSE_MS), signal);
+          }
+          await searchGoogle(query, signal, pagesPerQuery,
+            pageNumber => {
+              setOpportunityStatus(`Google query ${i + 1}/${queries.length} · results page ${pageNumber}/${pagesPerQuery}: ${query}`);
+            },
+            (found, organicCount) => {
+              let fresh = 0;
+              found.forEach(item => {
+                if (!seenForQuery.has(item.url)) { seenForQuery.add(item.url); fresh++; }
+                addOpportunityCandidate(item, query, maxSites);
+              });
+              completedPages++;
+              setOpportunityProgress(((i + completedPages / pagesPerQuery) / queries.length) * 100);
+              reachedLimit = opportunityRecords.length >= maxSites;
+              // No organic results at all, or a page that repeats what we already have = end of Google's list for this query
+              const organic = typeof organicCount === 'number' ? organicCount : found.length;
+              const endOfResults = organic === 0 || (found.length > 0 && fresh === 0);
+              return !reachedLimit && !endOfResults;
+            },
+            pageNumber => {
+              setOpportunityStatus(`Google verification required for query ${i + 1}/${queries.length}, page ${pageNumber}. Solve it in the Google tab that was brought forward; the run resumes by itself (waits up to 5 minutes). Use Stop to cancel.`);
+            });
+          finished = true;
+          queriesCompleted++;
+        } catch (e) {
+          if (signal.aborted) break;
+          queryError = e || new Error('Google search could not be completed.');
+          if (isFatal(queryError)) { searchError = queryError.message; break; }
+        }
+      }
+      if (signal.aborted || searchError) break;
+      if (!finished) {
+        // A transient problem with one query must not cost the remaining queries: record it and carry on.
+        failedQueries.push(query);
+        setOpportunityStatus(`Query ${i + 1}/${queries.length} failed after ${MAX_QUERY_RETRIES + 1} attempts (${queryError.message}). Continuing with the next query…`);
       }
       if (reachedLimit) break;
       setOpportunityProgress((i + 1) / queries.length * 100);
       if (i + 1 < queries.length) {
-        try { await pauseDiscovery(900, signal); } catch (e) { break; }
+        try { await pauseDiscovery(jitter(GOOGLE_QUERY_PAUSE_MS), signal); } catch (e) { break; }
       }
     }
 
@@ -1987,7 +2064,7 @@ async function discoverOpportunities() {
     }
     if (reachedLimit) setOpportunityProgress(100);
     if (!opportunityRecords.length) {
-      const note = searchError;
+      const note = searchError || (failedQueries.length ? `${failedQueries.length} queries failed (Google page did not load or could not be read).` : '');
       setOpportunityStatus(note ? `No domains collected. ${note}` : 'No organic website results were found for these queries.');
       if (note) toast(note, true);
       return;
@@ -1995,7 +2072,11 @@ async function discoverOpportunities() {
 
     const outcome = searchError ? 'Stopped early' : 'Finished';
     const issue = searchError ? ` ${searchError}` : '';
-    setOpportunityStatus(`${outcome}: ${opportunityRecords.length} unique domains from ${queriesCompleted}/${queries.length} queries${reachedLimit ? ' (domain limit reached)' : ''}.${issue}`);
+    const failedNote = failedQueries.length
+      ? ` ${failedQueries.length} ${failedQueries.length === 1 ? 'query' : 'queries'} failed and ${failedQueries.length === 1 ? 'was' : 'were'} skipped: ${failedQueries.slice(0, 5).join(' | ')}${failedQueries.length > 5 ? ' …' : ''}`
+      : '';
+    setOpportunityStatus(`${outcome}: ${opportunityRecords.length} unique domains from ${queriesCompleted}/${queries.length} queries${reachedLimit ? ' (domain limit reached)' : ''}.${issue}${failedNote}`);
+    if (failedQueries.length && !searchError) toast(`${failedQueries.length} queries failed; see the status line`, true);
     VefogixUsage.track('opportunity-search-finished', opportunityRecords.length);
     if (searchError) toast(searchError, true);
   } catch (e) {
@@ -2083,8 +2164,8 @@ function setupShortcuts() {
       }
     }
     // '/' to focus search when not in textarea
-    if (e.key === '/' && document.activeElement !== $('domains') && document.activeElement !== $('q') &&
-      document.activeElement !== $('op-queries') && document.activeElement !== $('contact-keywords')) {
+    const t = e.target, typing = t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
+    if (e.key === '/' && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
       $('q').focus();
     }
@@ -2159,6 +2240,7 @@ window.addEventListener('DOMContentLoaded', () => {
   // Write whatever is still buffered when the tab is hidden or closed
   const flushNow = () => { store.flush(); };
   window.addEventListener('pagehide', flushNow);
+  window.addEventListener('pagehide', () => { if (opportunityTabId !== null) chrome.tabs.remove(opportunityTabId).catch(() => {}); });
   document.addEventListener('visibilitychange', () => { if (document.hidden) flushNow(); });
 
   $('clear').onclick = () => {

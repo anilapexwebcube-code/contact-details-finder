@@ -264,3 +264,27 @@ Audit ka har bug + extra edge cases + mock websites:
 - Discovery now supports a selectable 1-10 SERP pages per query (10 organic results requested per page), defaulting to ten pages. It supports up to 100 unique input queries per run and still enforces the user-selected unique-domain cap (maximum 1,000). Google may return fewer results, omit later pages, or require additional verification; collecting every result in Google is not guaranteed.
 - Queries and pages remain sequential to limit request bursts. The UI explains the ceilings and expected CAPTCHA wait. A 52-query batch is accepted; at the default ten pages it can request up to 5,200 organic result entries before deduplication, subject to Google's response and the 1,000-domain cap.
 - Validation uses mocked Chrome tab/scripting APIs for pagination, a verification page that resolves after manual intervention, cancellation, and timeout handling. No live Google search was performed.
+
+## N. v3.8.6 bug-fix pass (Google discovery reliability)
+
+Reproduced with a mocked Chrome tabs/scripting API (6 scenarios; 4 failed before, 6/6 pass after):
+
+- **One bad query killed the whole batch.** A page-load timeout, a closed tab or an unreadable page on any single query stopped all remaining queries. Now each query is retried up to 2 times, then recorded as failed and skipped; the status line lists the skipped queries. Only Stop, a verification timeout, or the verification tab being closed end the batch (collected domains are always kept).
+- **Captcha solved, run still ended.** Polling the Google tab right after the check is solved can hit a mid-redirect page ("frame was removed"); this threw out of the wait loop. Polls now tolerate it (up to 30 s of consecutive errors) and the result read is retried. The whole browser window is focused (not just the tab) when verification is needed.
+- **Pagination ran past the end.** An empty or repeated result page no longer triggers the remaining page requests for that query; a page that is only filtered-out sites (e.g. all Reddit/YouTube) still continues.
+- **Pacing.** Fixed 0.9 s gaps replaced by randomised 2-4.5 s between pages and 4-8 s between queries to reduce captcha frequency (a 52-query, 10-page run now takes roughly 30-45 min).
+- Stop now closes the Google tab; closing the finder page also closes it.
+- `/` shortcut no longer steals keystrokes in other inputs (email-edit dialog, numeric fields).
+- Domain scan: an unexpected exception no longer leaves the UI stuck in "running"; copy chips report clipboard failures instead of "Copied"; quoted CSV domains (`"example.com"`) are accepted.
+- Version strings aligned (manifest, engine, badge).
+
+Not changed, for decision: export columns default to Domain only; `safeRedirects` code path in engine.js has no caller since v3.8.3; `vendor.zip` (2 MB, contains a `.git` copy) should not ship in the extension folder; Vefogix telemetry sends the signed-in Chrome email.
+
+## O. v3.8.7 crawl fixes (keyword pages, redirects, www)
+
+Reproduced by running engine.js in Node (linkedom) against the live sites; old vs new on 11 domains, no regressions:
+
+- **Contribute pages in other languages were never read** (kunnskapensfremtid.no: `bidra.html` holds `mail@futuritas.eu`). Links with no English contact/keyword word were dropped outright, and the default keywords are English. Now: multilingual contribute / write-for-us / guest-post words count in link scoring (bidra, gjesteinnlegg, gastbeitrag, schrijf voor ons, scrivi per noi...), the English keywords also match their translations in page URLs, titles and link text, and plain same-site pages are kept at the lowest priority (shallow first, feeds/logins/tags/pagination skipped) so a small site is read in full while no email is known. Result: No contacts -> Found, flagged as a keyword email.
+- **Keyword pages starved the contact page** (vefogix.com: 8 of 8 pages went to "x-write-for-us" category pages, contact page never read). Keyword links now lose a little priority with each keyword page read, so contact/about pages get their turn; page budgets raised (Fast 10, Smart 12, Deep 20). Crawling still continues to keyword pages after an email is found.
+- **yourpersonalai.no showed Unreachable.** It 301-redirects (.no -> .net -> ypai.ai, a rebrand) and every redirect to another brand was treated as failure. A homepage redirect is now followed and scanned at the new domain, noted as "Site redirects to ypai.ai (scanned there)"; parking / domain-sale / big-platform targets are still refused (the note names the target).
+- **www. was stripped from input domains.** The Finder list and Google-discovery domains now keep `www.` as typed/found; `www.x.com` and `x.com` are still treated as one site for de-duplication and saved edits. The engine tries both `https://x.com` and `https://www.x.com` either way.

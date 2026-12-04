@@ -1,5 +1,5 @@
 /* ==========================================================================
-   CONTACT DETAILS FINDER PRO - EXTRACTION ENGINE (v3.8.4)
+   CONTACT DETAILS FINDER PRO - EXTRACTION ENGINE (v3.8.7)
    Fetch crawler + extractors + background-tab renderer. No UI code lives here,
    so the same file runs in the extension page and in the Node benchmark (bench/).
    Needs globals: fetch, DOMParser, libphonenumber (vendor/), CDF_TLDS (tlds.js)
@@ -11,9 +11,9 @@ const CDF = (() => {
 
   // ---- Mode budgets: pages = successful pages, attempts = every request incl. 404s ----
   const MODES = {
-    fast:  { maxPages: 8,  maxAttempts: 12, perDomain: 3, homeTimeout: 10000, pageTimeout: 6000, budgetMs: 25000, sitemaps: 'fallback', exhaustive: false, render: false,    renderPages: 0, guesses: 5 },
-    smart: { maxPages: 8,  maxAttempts: 12, perDomain: 3, homeTimeout: 12000, pageTimeout: 7000, budgetMs: 30000, sitemaps: 'fallback', exhaustive: false, render: 'auto',   renderPages: 2, guesses: 5 },
-    deep:  { maxPages: 15, maxAttempts: 25, perDomain: 4, homeTimeout: 15000, pageTimeout: 9000, budgetMs: 60000, sitemaps: 'always',   exhaustive: true,  render: 'always', renderPages: 6, guesses: 8 }
+    fast:  { maxPages: 10, maxAttempts: 15, perDomain: 3, homeTimeout: 10000, pageTimeout: 6000, budgetMs: 25000, sitemaps: 'fallback', exhaustive: false, render: false,    renderPages: 0, guesses: 5 },
+    smart: { maxPages: 12, maxAttempts: 18, perDomain: 3, homeTimeout: 12000, pageTimeout: 7000, budgetMs: 30000, sitemaps: 'fallback', exhaustive: false, render: 'auto',   renderPages: 2, guesses: 5 },
+    deep:  { maxPages: 20, maxAttempts: 32, perDomain: 4, homeTimeout: 15000, pageTimeout: 9000, budgetMs: 60000, sitemaps: 'always',   exhaustive: true,  render: 'always', renderPages: 6, guesses: 8 }
   };
   const WORKERS = { fast: 20, smart: 12, deep: 8 }; // parallel domains per mode
   const MAX_BYTES = 2 * 1024 * 1024, RAW_MAX = 1500000;
@@ -145,7 +145,11 @@ const CDF = (() => {
     contatto: 10, contato: 10, contacta: 10, iletisim: 10, kapcsolat: 10, yhteystiedot: 10, kontakty: 10, kontaktai: 10,
     lienhe: 10, hubungi: 9, yhteys: 9, enquir: 7, inquir: 7, atencion: 7, kundenservice: 7, kundendienst: 7, klantenservice: 7,
     impressum: 6, imprint: 6, about: 5, guest: 5, advertis: 5, ayuda: 5, hilfe: 5, aiuto: 5, ajuda: 5, assistenza: 5,
-    contribut: 4, sponsor: 4, collab: 4
+    contribu: 5, sponsor: 4, collab: 4, colabor: 4,
+    // "contribute / guest post" in other languages (no/sv/da, de, nl, fr, es, it, pt)
+    bidra: 5, gjesteinnlegg: 5, gjesteblogg: 5, gjesteskribent: 5, gastinlagg: 5, gastskribent: 5, gaesteindlaeg: 5,
+    gastbeitrag: 5, gastartikel: 5, gastautor: 5, gastblog: 5, gastschrijver: 5, bijdrage: 5, bijdragen: 5,
+    redacteur: 3, redactor: 3, redattore: 3
   };
   // Weak words only count as a whole word or a common compound ("getintouch", "reachus", "privacypolicy")
   const KW_WEAK = {
@@ -160,7 +164,10 @@ const CDF = (() => {
     ['연락', 10], ['문의', 9], ['контакт', 10], ['связ', 8], ['اتصل', 10], ['تواصل', 10], ['اتصال', 9], ['संपर्क', 10], ['सम्पर्क', 10],
     ['επικοινων', 10], ['קשר', 9], ['ติดต่อ', 10], ['get in touch', 6], ['write for us', 5], ['about us', 5],
     ['service-client', 7], ['service client', 7], ['servicio-al-cliente', 7], ['servicio al cliente', 7],
-    ['customer-service', 5], ['customer service', 5], ['customer-care', 5], ['customer care', 5]
+    ['customer-service', 5], ['customer service', 5], ['customer-care', 5], ['customer care', 5],
+    ['write for', 5], ['skriv for oss', 5], ['skriv for os', 5], ['skriv til oss', 5], ['schreib fur uns', 5], ['schreiben sie fur uns', 5],
+    ['schrijf voor ons', 5], ['ecrivez pour nous', 5], ['ecrire pour nous', 5], ['article invite', 5], ['escribe para nosotros', 5],
+    ['escriba para nosotros', 5], ['escreva para nos', 5], ['scrivi per noi', 5], ['articolo ospite', 5], ['guest article', 5]
   ];
   // Edit distance where swapping two neighbours counts as one typo ("conatct" = 1, "connect" = 2)
   const osa = (a, b) => {
@@ -179,8 +186,9 @@ const CDF = (() => {
     if (!str) return 0;
     // "contact-lenses" is a product (opticians), not a contact page
     const s0 = safeDec(String(str)).toLowerCase().replace(/contact[\s_\-]*lens/g, 'lens'), s = s0.normalize('NFD').replace(/[̀-ͯ]/g, '');
+    const sp = s.replace(/[-_+.\/]+/g, ' ');
     let best = 0;
-    for (const [p, v] of KW_PHRASE) if (v > best && (s0.includes(p) || s.includes(p))) best = v;
+    for (const [p, v] of KW_PHRASE) if (v > best && (s0.includes(p) || s.includes(p) || sp.includes(p))) best = v;
     const words = s.split(/[^a-z]+/);
     for (const w of words) {
       if (w.length < 3 || w.length > 30 || NOTC.test(w)) continue;
@@ -860,6 +868,8 @@ const CDF = (() => {
 
   const REVEAL_ATTR = '[data-phone],[data-tel],[data-telephone],[data-mobile],[data-number],[data-whatsapp],[data-wa],[data-email],[data-mail],[data-contact],[data-wa-number],[data-whatsapp-number]';
   const PHONE_CTX = '[class*=phone],[class*=Phone],[id*=phone],[class*=contact-number],[class*=contact-no],[aria-label*=hone],[title*=hone]';
+  // Pages that never hold contact details (or are endless): feeds, logins, carts, archives, search, pagination
+  const JUNK_PATH = /(?:^|\/)(?:feed|rss|atom|wp-login|wp-admin|login|log-in|signin|sign-in|register|signup|cart|basket|checkout|my-?account|account|search|tag|tags|category|categories|author|page|wp-json|xmlrpc|cdn-cgi|amp)(?:\/|$|\.)|[?&](?:replytocom|share|add-to-cart|s|q|page|p|lang|orderby|filter)=|\.(?:xml|json|rss|txt|ics)$/i;
   const PLAIN_STOP = /^(us|me|you|them|it|him|her|look|find|visit|here|there|online|available|located|based|stay|meet|arrive|start|open|is|are|be|or|and)$/; // "find us at acme dot com"
 
   function extract(html, pageUrl, S, isContact, inheritedKeywordEvidence = []) {
@@ -944,10 +954,18 @@ const CDF = (() => {
           ...textMatches.map(keyword => ({ keyword, sourceUrl: pageUrl, matchedIn: 'link text' }))
         ];
         const keywordMatch = keywordEvidence.length > 0;
-        const s = Math.max(score(u.pathname), s0 || 0, keywordMatch ? 12 : 0);
-        if (s < 3) return;
+        const base = Math.max(score(u.pathname), s0 || 0);
+        let s = Math.max(base, keywordMatch ? 12 : 0);
+        if (s < 3) {
+          // A plain page of this site (no contact word in its URL or link text). It is still read - lowest priority,
+          // shallow pages first - while no email is known, because small sites often keep the address on a page
+          // named in another language ("bidra.html") or something generic.
+          if (host !== S.site || JUNK_PATH.test(u.pathname + u.search) || u.search.length > 60) return;
+          const depth = u.pathname.split('/').filter(Boolean).length;
+          s = Math.max(0.5, 2.5 - depth * 0.4);
+        }
         if (host === S.site || (s >= 9 && regDomain(host) === S.reg)) {
-          links.push({ url: u.href, score: s, textScore: s0 || 0, keywordMatch, keywordEvidence });
+          links.push({ url: u.href, score: s, base, textScore: s0 || 0, keywordMatch, keywordEvidence });
         }
       } catch (e) {}
     };
@@ -1134,6 +1152,9 @@ const CDF = (() => {
   // ==========================================================================
   // 7) CRAWLER
   // ==========================================================================
+  // Where a dead / sold domain gets sent: never scan these as the site
+  const PARKED_HOST = /(?:^|\.)(?:sedo|sedoparking|dan|afternic|hugedomains|buydomains|godaddy|namecheap|bodis|parkingcrew|above|uniregistry|domainmarket|undeveloped|epik|porkbun|squadhelp|atom|brandbucket|domainnamesales|sav|dynadot|namebright|parklogic|domainlore|smartname|perfectdomain|onlydomains|domain|domains|facebook|instagram|linkedin|twitter|x|youtube|tiktok|pinterest|google|blogspot|wordpress|medium|substack|linktr|bit|wix|squarespace|shopify|carrd|about|t)\.(?:com|net|org|io|ee|ly|me|co|site|ai|to|tv)$/i;
+  const PARKED_BODY = /this domain (?:is|may be) for sale|buy this domain|domain is parked|parked free|domain parking|make an offer on this domain/i;
   const REDIR = /<meta[^>]+http-equiv=["']refresh["'][^>]+url=['"]?([^"'>\s]+)|(?:window\.|top\.)?location(?:\.href|\.replace\()?\s*=?\s*\(?["']([^"']+)["']/i;
   const SOFT404 = /<title[^>]*>[^<]{0,80}(\b404\b|page not found|not found|nicht gefunden|no encontrad|introuvable|non trovata|niet gevonden|não encontrad)/i;
   const LOC_RE = /<loc>\s*(?:<!\[CDATA\[)?\s*([^<\s\]]+)/g;
@@ -1168,10 +1189,23 @@ const CDF = (() => {
     guideline: 'guidelines', post: 'posts', submission: 'submissions', writer: 'writers'
   };
   const KEYWORD_WORD_SINGULARS = Object.fromEntries(Object.entries(KEYWORD_WORD_PLURALS).map(([singular, plural]) => [plural, singular]));
+  // The default keywords are English; a Norwegian / German / French... site names the same page in its own language.
+  // These count for a page's URL, title and link text (not its body text, where they are everyday words).
+  const KEYWORD_SYNONYMS = {
+    contribute: ['bidra', 'bidrag', 'bidrar', 'contribuer', 'contribuez', 'contribuir', 'contribuire', 'contribua', 'mitmachen', 'mitwirken', 'bijdragen', 'medverka', 'colabora', 'colaborar', 'collabora'],
+    'write for us': ['skriv for oss', 'skriv för oss', 'skriv for os', 'skriv til oss', 'schreib für uns', 'schreib fur uns', 'schreiben sie für uns', 'schrijf voor ons', 'écrivez pour nous', 'ecrivez pour nous', 'escribe para nosotros', 'escreva para nós', 'escreva para nos', 'scrivi per noi'],
+    'guest post': ['gjesteinnlegg', 'gjesteblogg', 'gästinlägg', 'gæsteindlæg', 'gastbeitrag', 'gastartikel', 'gastblog', 'article invité', 'artículo invitado', 'articolo ospite', 'post convidado'],
+    'become a contributor': ['bli bidragsyter', 'bidragsyter', 'devenir contributeur', 'autor werden', 'gastautor werden'],
+    'guest author': ['gjesteskribent', 'gastautor', 'gastskribent', 'auteur invité', 'autor invitado'],
+    'submit an article': ['send inn artikkel', 'artikel einreichen', 'soumettre un article', 'enviar artículo']
+  };
+  const keywordSynonyms = keyword => (KEYWORD_SYNONYMS[keyword] || (keyword === 'guest posting' || keyword === 'guest article' ? KEYWORD_SYNONYMS['guest post'] : []))
+    .map(normalizeKeywordText).filter(Boolean);
   function matchingPageKeywords(S, text, contentOnly = false) {
     if (!S.pageKeywords.length) return [];
     const normalized = ' ' + normalizeKeywordText(text) + ' ';
     return S.pageKeywords.filter(keyword => {
+      if (!contentOnly && keywordSynonyms(keyword).some(word => normalized.includes(' ' + word + ' '))) return true;
       const split = keyword.lastIndexOf(' '), prefix = split < 0 ? '' : keyword.slice(0, split + 1);
       const last = split < 0 ? keyword : keyword.slice(split + 1);
       const alternate = KEYWORD_WORD_PLURALS[last] || KEYWORD_WORD_SINGULARS[last];
@@ -1211,7 +1245,7 @@ const CDF = (() => {
       host: '', site: '', reg: '', brand: '', origin: '', homeKey: '',
       emails: new Map(), emailLabels: new Map(), emailEvidence: new Map(), keywordEmails: new Set(), keywordEmailMain: new Set(), keywordEmailEvidence: new Map(), currentKeywordEvidence: [], keywordPageEvidence: new Map(), pageKeywords: [], emailSource: '', phones: new Map(), wa: new Map(), soc: {}, addr: new Set(), srcs: new Map(), curUrl: '',
       hint: { tld: null, lang: new Map(), langOnly: new Map(), ld: new Map(), cc: new Map() },
-      seen: new Set(), pool: new Map(), pages: 0, attempts: 0, renderPages: 0, pagesInFlight: 0, keywordInFlight: 0,
+      seen: new Set(), pool: new Map(), pages: 0, attempts: 0, renderPages: 0, pagesInFlight: 0, keywordInFlight: 0, keywordVisited: 0, movedTo: '',
       contact: null, onContact: false, blocked: false, shell: false, rendered: false, homeErr: null, discovery: null, foreignRedirects: 0,
       forms: [], formPages: new Set(),   // contact forms seen (url, kind, name) / pages whose HTML was checked for forms
       missed: [], renderBlocked: false, budgetStopReason: '' // contact-like pages a bot check / slowness kept from the crawler; a browser check that never let us in
@@ -1244,6 +1278,7 @@ const CDF = (() => {
       const keywordEvidence = mergeKeywordEvidence(cur && cur.keywordEvidence || [], l.keywordEvidence || []);
       S.pool.set(k, {
         url: l.url, score: Math.max(l.score, cur ? cur.score : 0),
+        base: Math.max(l.base != null ? l.base : l.score, cur ? cur.base : 0),
         text: Math.max(l.textScore || 0, cur ? cur.text : 0),
         keywordMatch: !!(l.keywordMatch || cur && cur.keywordMatch),
         keywordEvidence,
@@ -1252,14 +1287,16 @@ const CDF = (() => {
     }
     if (S.pool.size > 400) [...S.pool].sort((a, b) => a[1].score - b[1].score).slice(0, S.pool.size - 400).forEach(([k]) => S.pool.delete(k));
   }
+  const priority = (S, v) => (v.keywordMatch && (v.base || 0) < 9 ? Math.max(6, v.score - 1.5 * S.keywordVisited) : v.score);
   function pickNext(S) {
-    let best = null, bk = null;
+    let best = null, bk = null, bp = -1;
     const haveEmail = mainEmail(S);
     for (const [k, v] of S.pool) {
       if (S.seen.has(k) || (v.kind === 'guess' && S.contact) || (v.score < 5 && haveEmail)) { S.pool.delete(k); continue; }
-      if (!best || v.score > best.score) { best = v; bk = k; }
+      const p = priority(S, v);
+      if (!best || p > bp) { best = v; bk = k; bp = p; }
     }
-    if (best) { S.pool.delete(bk); S.seen.add(bk); }
+    if (best) { S.pool.delete(bk); S.seen.add(bk); if (best.keywordMatch) S.keywordVisited++; }
     return best;
   }
   // Valuable pages (contact/about/advertise, score >= 5) are always read; weak ones only while no email is known
@@ -1276,7 +1313,7 @@ const CDF = (() => {
       const page = await fetchPage(S.startUrl, S.cfg.homeTimeout, S.signal, { safeRedirects: S.safeRedirects });
       return page.ok || page.blocked ? page : { ok: false, errs: [page] };
     }
-    const d = S.domain;
+    const d = String(S.domain).replace(/^www\./i, '');
     const race = (urls, timeout) => new Promise(resolve => {
       const ctl = new AbortController(), sig = anyOf([ctl.signal, S.signal]);
       let left = urls.length, blocked = null;
@@ -1440,9 +1477,13 @@ const CDF = (() => {
       }
     }
     if (!sameRegDomain(home.url, S.domain) && !sameBrandDomain(home.url, S.domain)) {
-      S.foreignRedirects++;
-      S.homeErr = [{ err: 'foreign-redirect' }];
-      return;
+      const to = urlHost(home.url);
+      if (!to || PARKED_HOST.test(to) || PARKED_BODY.test(home.html.slice(0, 20000))) {
+        S.foreignRedirects++;
+        S.homeErr = [{ err: 'foreign-redirect', to }];
+        return;
+      }
+      S.movedTo = to;
     }
     setHost(S, home.url);
     S.homeKey = ukey(home.url); S.seen.add(S.homeKey); S.pages = 1;
@@ -1720,7 +1761,7 @@ const CDF = (() => {
       r.status = 'Unreachable';
       const errs = S.homeErr || [];
       notes.push(S.blocked ? 'Bot protection detected' : !errs.length ? 'Site did not respond'
-        : errs.some(e => e.err === 'foreign-redirect') ? 'Site redirected to a different domain'
+        : errs.some(e => e.err === 'foreign-redirect') ? 'Site redirected to ' + ((errs.find(e => e.to) || {}).to || 'a different domain') + ' (parked / unrelated domain)'
         : errs.some(e => e.err === 'redirect') ? 'Redirect blocked for safety; open the source page directly'
         : errs.every(e => e.err === 'timeout') ? 'Timed out' : errs.some(e => e.status) ? 'HTTP ' + errs.find(e => e.status).status
         : 'Connection failed (DNS / SSL / offline)');
@@ -1731,6 +1772,7 @@ const CDF = (() => {
     const main = r.emails.length || r.phones.length || r.whatsapp.length, low = r.emailsLow.length || r.phonesLow.length;
     Object.assign(r, formResult(S));
     r.status = statusOf(r);
+    if (S.movedTo) notes.push('Site redirects to ' + S.movedTo + ' (scanned there)');
     if (S.blocked) notes.push('Bot protection detected');
     if (S.foreignRedirects) notes.push(`${S.foreignRedirects} redirect(s) to another domain were ignored`);
     if (r.rendered) notes.push('Read with browser');
@@ -1920,5 +1962,5 @@ const CDF = (() => {
     return { html: document.documentElement.outerHTML + '<div>' + extra.join('') + '</div>', url: location.href };
   }
 
-  return { scan, extractPage, isBlocked, score, MODES, WORKERS, SOC_KEYS, hasContacts, hasLinks, statusOf, chromeRenderer, mxChecker, setFetch, version: '3.8.4' };
+  return { scan, extractPage, isBlocked, score, MODES, WORKERS, SOC_KEYS, hasContacts, hasLinks, statusOf, chromeRenderer, mxChecker, setFetch, version: '3.8.7' };
 })();
