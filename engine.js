@@ -1,5 +1,5 @@
 /* ==========================================================================
-   CONTACT DETAILS FINDER PRO - EXTRACTION ENGINE (v3.8.9)
+   CONTACT DETAILS FINDER PRO - EXTRACTION ENGINE (v3.8.10)
    Fetch crawler + extractors + background-tab renderer. No UI code lives here,
    so the same file runs in the extension page and in the Node benchmark (bench/).
    Needs globals: fetch, DOMParser, libphonenumber (vendor/), CDF_TLDS (tlds.js)
@@ -188,7 +188,12 @@ const CDF = (() => {
     // (特定商取引法に基づく表記, 会社概要, 運営者情報) - they very often carry the email when the contact page is a form.
     // Japanese privacy pages name a contact desk (お客さま相談室 / 窓口) with the operator's email.
     ['問合わせ', 10], ['特定商取引', 7], ['特商法', 7], ['運営者情報', 7], ['運営会社', 6], ['会社概要', 6], ['会社情報', 5],
-    ['企業情報', 5], ['サイト運営', 6], ['当サイトについて', 5], ['プライバシー', 5], ['個人情報', 5]
+    ['企業情報', 5], ['サイト運営', 6], ['当サイトについて', 5], ['プライバシー', 5], ['個人情報', 5],
+    // Legal notice pages: by law they name the site's publisher with address, phone and email
+    // (lagrangebalneo.be: "Ce site est edite par : La Grange ... Mail : lagrangebalneo@gmail.com")
+    ['mentions legales', 5], ['informations legales', 5], ['legal notice', 5], ['legal information', 5], ['site notice', 5],
+    ['aviso legal', 5], ['nota legal', 5], ['note legali', 5], ['wettelijke vermelding', 5], ['juridische informatie', 5],
+    ['colofon', 5], ['nota prawna', 5], ['informacje prawne', 5], ['pravni', 5]
   ];
   // Edit distance where swapping two neighbours counts as one typo ("conatct" = 1, "connect" = 2)
   const osa = (a, b) => {
@@ -535,6 +540,145 @@ const CDF = (() => {
     }
   }
 
+  // Emails a page builds in JavaScript. Instead of matching one pattern, a tiny evaluator reads the script's
+  // string expressions: variables, + concatenation (also "info@" + domain), += , ['info','site.com'].join('@'),
+  // String.fromCharCode(...), "moc.etis@ofni".split('').reverse().join(''), .replace() / .concat(), and escaped
+  // characters (\x40, @, &#64;). It never runs the script. Every string it can work out is searched.
+  const JS_ENT = s => s.replace(/&#(\d{2,3});|&#x([0-9a-f]{2});|&(commat|period|#64|#46);?/gi, (m, d, h, n) =>
+    String.fromCharCode(d ? +d : h ? parseInt(h, 16) : /commat|64/.test(n) ? 64 : 46));
+  function jsTokens(t) {
+    const out = [], n = Math.min(t.length, 120000);
+    let i = 0;
+    while (i < n && out.length < 40000) {
+      const c = t[i];
+      if (/\s/.test(c)) { i++; continue; }
+      if (c === '/' && t[i + 1] === '/') { const j = t.indexOf('\n', i); i = j < 0 ? n : j; continue; }
+      if (c === '/' && t[i + 1] === '*') { const j = t.indexOf('*/', i + 2); i = j < 0 ? n : j + 2; continue; }
+      if (c === '"' || c === "'" || c === '`') {
+        let j = i + 1, s = '', ok = false;
+        for (; j < n && j - i < 2000; j++) {
+          const ch = t[j];
+          if (ch === '\\') {
+            const nx = t[j + 1];
+            let m;
+            if (nx === 'x' && (m = /^[0-9a-f]{2}/i.exec(t.slice(j + 2, j + 4)))) { s += String.fromCharCode(parseInt(m[0], 16)); j += 3; }
+            else if (nx === 'u' && (m = /^\{?([0-9a-f]{4,5})\}?/i.exec(t.slice(j + 2, j + 9)))) { s += String.fromCodePoint(parseInt(m[1], 16)); j += 1 + m[0].length; }
+            else { s += nx === 'n' || nx === 'r' || nx === 't' ? ' ' : nx || ''; j++; }
+            continue;
+          }
+          if (ch === c) { ok = true; break; }
+          if ((ch === '\n' && c !== '`') || (c === '`' && ch === '$' && t[j + 1] === '{')) break;
+          s += ch;
+        }
+        if (ok) { out.push({ k: 's', v: s }); i = j + 1; continue; }
+        out.push({ k: 'p', v: c }); i++; continue;
+      }
+      let m = /^(?:0x[0-9a-f]+|\d+)/i.exec(t.slice(i, i + 12));
+      if (m && !/[\w$]/.test(t[i - 1] || '')) { out.push({ k: 'n', v: Number(m[0]) }); i += m[0].length; continue; }
+      m = /^[A-Za-z_$][\w$]*/.exec(t.slice(i, i + 80));
+      if (m) { out.push({ k: 'i', v: m[0] }); i += m[0].length; continue; }
+      m = /^(?:===|!==|==|!=|=>|\+=|[=+,()[\].;:{}])/.exec(t.slice(i, i + 3));
+      out.push({ k: 'p', v: m ? m[0] : c }); i += m ? m[0].length : 1;
+    }
+    return out;
+  }
+  function jsStrings(text) {
+    const T = jsTokens(text), vars = new Map(), found = [];
+    const is = (i, v) => T[i] && T[i].k === 'p' && T[i].v === v;
+    const isId = (i, v) => T[i] && T[i].k === 'i' && T[i].v === v;
+    let steps = 0;
+    // term := string | number | name | (expr) | [expr, ...] | String.fromCharCode(n, ...) - then .method() calls
+    function term(i, depth) {
+      if (++steps > 400000 || depth > 12 || !T[i]) return null;
+      const t = T[i];
+      let v = null, j = i + 1, arr = null;
+      if (t.k === 's') v = t.v;
+      else if (t.k === 'n') v = String(t.v);
+      else if (isId(i, 'String') && is(i + 1, '.') && isId(i + 2, 'fromCharCode') && is(i + 3, '(')) {
+        let k = i + 4, s = '';
+        while (T[k] && T[k].k === 'n') { s += String.fromCharCode(T[k].v); k++; if (is(k, ',')) k++; }
+        if (!is(k, ')')) return null;
+        v = s; j = k + 1;
+      } else if (is(i, '(')) {
+        const r = expr(i + 1, depth + 1);
+        if (!r || !is(r.end, ')')) return null;
+        v = r.v; j = r.end + 1;
+      } else if (is(i, '[')) {
+        arr = []; let k = i + 1;
+        while (T[k] && !is(k, ']')) {
+          const r = expr(k, depth + 1);
+          if (!r) return null;
+          arr.push(r.v); k = r.end;
+          if (is(k, ',')) k++; else if (!is(k, ']')) return null;
+          if (arr.length > 200) return null;
+        }
+        if (!T[k]) return null;
+        j = k + 1;
+      } else if (t.k === 'i') {
+        let name = t.v;
+        while (is(j, '.') && T[j + 1] && T[j + 1].k === 'i' && !is(j + 2, '(')) { name += '.' + T[j + 1].v; j += 2; }
+        v = vars.has(name) ? vars.get(name) : vars.get(name.slice(name.lastIndexOf('.') + 1));
+        if (v == null) return null;
+      } else return null;
+      // method calls: .split('') .reverse() .join(x) .replace(a, b) .concat(...) .toLowerCase() .trim()
+      for (let guard = 0; is(j, '.') && T[j + 1] && T[j + 1].k === 'i' && is(j + 2, '(') && guard < 12; guard++) {
+        const fn = T[j + 1].v, args = [];
+        let k = j + 3;
+        while (T[k] && !is(k, ')')) {
+          const r = expr(k, depth + 1);
+          if (!r) return null;
+          args.push(r.v); k = r.end;
+          if (is(k, ',')) k++; else if (!is(k, ')')) return null;
+        }
+        if (!T[k]) return null;
+        j = k + 1;
+        if (fn === 'split' && v != null) { arr = v.split(args[0] == null ? undefined : args[0]); v = null; }
+        else if (fn === 'reverse' && arr) arr = arr.slice().reverse();
+        else if (fn === 'join' && arr) { v = arr.join(args.length ? args[0] : ','); arr = null; }
+        else if (fn === 'replace' && v != null && args.length === 2) v = v.replace(args[0], args[1]);
+        else if (fn === 'concat' && v != null) v = v + args.join('');
+        else if (/^(?:toLowerCase|toUpperCase|trim|toString|valueOf)$/.test(fn) && v != null) v = fn === 'toUpperCase' ? v : v.trim().toLowerCase();
+        else return null;
+      }
+      if (arr) return null; // an array that was never joined is not a string
+      return v == null ? null : { v: String(v).slice(0, 2000), end: j };
+    }
+    function expr(i, depth = 0) {
+      let r = term(i, depth);
+      if (!r) return null;
+      let v = r.v, end = r.end, n = 0;
+      while (is(end, '+') && n++ < 60) {
+        const nx = term(end + 1, depth);
+        if (!nx) break;
+        v += nx.v; end = nx.end;
+        if (v.length > 4000) break;
+      }
+      return { v, end };
+    }
+    const note = v => { if (v && v.length < 4000 && /@|&#0*64;|&#x40;|&commat;/i.test(v)) found.push(JS_ENT(v)); };
+    // two passes: the first learns the variables (a = 'info'; b = a + '@' + d; e += 'site.com'), the second reads everything
+    for (let pass = 0; pass < 2; pass++) {
+      for (let i = 0; i < T.length; i++) {
+        const t = T[i];
+        if (t.k === 'i' && (is(i + 1, '=') || is(i + 1, ':') || is(i + 1, '+='))) {
+          // a.b.c = ... : keep the full dotted name and the last part
+          let name = t.v, k = i;
+          while (is(k - 1, '.') && T[k - 2] && T[k - 2].k === 'i') { name = T[k - 2].v + '.' + name; k -= 2; }
+          const r = expr(i + 2);
+          if (r && !is(r.end, '.') && !is(r.end, '(')) {
+            const val = is(i + 1, '+=') ? (vars.get(name) || '') + r.v : r.v;
+            vars.set(name, val); vars.set(t.v, val);
+          }
+        }
+        if (pass === 1 && (t.k === 's' || t.k === 'i' || is(i, '(') || is(i, '['))) {
+          const r = expr(i);
+          if (r) note(r.v);
+        }
+      }
+    }
+    return found;
+  }
+
   function cleanEmail(raw) {
     let e = safeDec(String(raw)).trim().replace(/^mailto:/i, '').replace(/^(u003e|u003c|&gt;|&lt;|>|<|\\|\/)+/i, '').replace(/[.,;:>)\]'"!?-]+$/, '');
     const at = e.indexOf('@');
@@ -570,6 +714,11 @@ const CDF = (() => {
     const emailContext = context || (S.emailContexts && S.emailContexts.get(e)) || '';
     if (isExampleEmailContext(emailContext)) return null;
     noteEmailSrc(S, e);
+    // every context an email was seen in (the outreach filter looks for "published by / owner / Inhaber")
+    if (emailContext) {
+      const all = S.ctxAll || (S.ctxAll = new Map()), prev = all.get(e) || '';
+      if (prev.length < 1200 && !prev.includes(emailContext)) all.set(e, (prev + ' | ' + emailContext).slice(0, 1200));
+    }
     if (S.currentKeywordEvidence && S.currentKeywordEvidence.length) {
       S.keywordEmails.add(e);
       let pages = S.keywordEmailEvidence.get(e);
@@ -973,6 +1122,20 @@ const CDF = (() => {
     info.spa = /<div id=["'](?:root|app|__next|__nuxt|___gatsby)["'][^>]*>\s*<\/div>/i.test(raw);
     const anchors = [...doc.querySelectorAll('a[href]')];
     info.anchors = anchors.length;
+    // An email link the page fills in only when it runs ("Contacter par email" with no href, class
+    // "dynamic-mail-to" - www.lagrangebalneo.be): the address is not in the HTML at all, only a real browser
+    // sees it. Remember the page so Smart / Deep open it in a tab (renderPlanBase).
+    for (const a of doc.querySelectorAll('a:not([href]),a[href=""],a[href="#"],a[href^="javascript"],[data-mail],[data-email],[class*="mail-to"],[class*="mailto"]')) {
+      const h = (a.getAttribute('href') || '').trim();
+      if (/^mailto:/i.test(h) || (h && !/^(?:#|javascript:)/i.test(h))) continue;
+      const sig = [a.getAttribute('class'), a.getAttribute('id'), a.getAttribute('title'), a.getAttribute('aria-label'),
+        a.hasAttribute('data-mail') || a.hasAttribute('data-email') ? 'email' : '', (a.textContent || '').slice(0, 80)].join(' ');
+      if (!/e-?mail|mail-?to|courriel|correo|posta elettronica|epost|メール|mail us|écrivez|schreiben sie/i.test(sig)) continue;
+      if (/share|partag|teilen|newsletter|subscri|abonn|login|password|forgot|friend/i.test(sig)) continue;
+      if (/[\w.+-]+@[\w-]+\.[a-z]{2,}/i.test(a.textContent || '')) continue; // the address is written right there
+      (S.dynMail || (S.dynMail = new Set())).add(pageUrl);
+      break;
+    }
     S.mailtoEmails = new Set(anchors.filter(a => /^mailto:/i.test((a.getAttribute('href') || '').trim()))
       .flatMap(a => safeDec(a.getAttribute('href').trim().slice(7)).split('?')[0].split(',').map(cleanEmail).filter(Boolean)));
     const rememberEmailContext = (rawEmail, el) => {
@@ -1050,6 +1213,27 @@ const CDF = (() => {
       try { emailsIn(atob(m[1]), x => addEmail(S, x, 1)); } catch (x) {}
     }
     for (const m of raw.matchAll(/["']([\w.+-]+)["']\s*\+\s*["']@["']\s*\+\s*["']([\w.-]+\.[a-z]{2,})["']/gi)) addEmail(S, m[1] + '@' + m[2], 1);
+    // ...and every other way a script builds one: variables (var parain = "info"; var marin = "site.com";
+    // document.write(parain + '@' + marin) - www.medchem.be), arrays joined with '@', char codes, reversed
+    // strings, \x40 escapes (see jsStrings). Inline scripts, javascript: links and on* handlers are read.
+    // When the same code writes a mailto: link, visitors see a normal email link.
+    const JS_HINT = /@|\\x40|\\u0040|\\u\{40\}|&#0*64;|&#x40;|&commat;|fromCharCode|reverse\s*\(/i;
+    const jsSources = [];
+    doc.querySelectorAll('script:not([src])').forEach(sc => {
+      const type = (sc.getAttribute('type') || '').toLowerCase();
+      if (type && !/javascript|module|ecmascript|text\/babel/.test(type)) return; // JSON, templates
+      jsSources.push([sc.textContent || '', sc]);
+    });
+    anchors.forEach(a => { const h = a.getAttribute('href') || ''; if (/^\s*javascript:/i.test(h)) jsSources.push([h, a]); });
+    doc.querySelectorAll('[data-cdf-onclick],[data-cdf-onmouseover],[data-cdf-onload],[data-cdf-onfocus]').forEach(el =>
+      ['onclick', 'onmouseover', 'onload', 'onfocus'].forEach(h => { const v = el.getAttribute('data-cdf-' + h); if (v) jsSources.push([v, el]); }));
+    for (const [code, el] of jsSources) {
+      if (!JS_HINT.test(code.slice(0, 120000))) continue;
+      const small = code.length < 3000 && /mailto/i.test(code);
+      let ctx = null;
+      for (const s of jsStrings(code)) emailsIn(s, (x, a) =>
+        addEmail(S, x, small || /mailto:\s*$/i.test(s.slice(Math.max(0, a - 12), a)) ? 3 : 1, ctx == null ? (ctx = emailElementContext(el)) : ctx));
+    }
 
     // -- 2) Structured data: JSON-LD, microdata, meta tags, rel=me
     S.emailSource = 'Structured metadata';
@@ -1563,6 +1747,8 @@ const CDF = (() => {
     const urls = formRenderUrls(S);
     return urls.length ? { urls } : null;
   }
+  // the site's own address (same domain, or the same brand on another domain / in a Gmail's name) is known
+  const siteEmailKnown = S => [...S.emails].some(([e, m]) => m.conf >= 2 && (m.own || brandEmail(S, e)));
   function renderPlanBase(S) {
     const mode = S.cfg.render;
     if (!mode) return null;
@@ -1573,6 +1759,15 @@ const CDF = (() => {
       return mode === 'always' && fast ? { home, more: true } : null;
     }
     if (S.shell && !(em && ph)) return { home, urls: S.missed.slice(), more: true };
+    // a page has an email link that only gets its address when it runs, and the site's own address is not
+    // known yet: open that page (home first) in the browser - an outside Gmail found elsewhere may be the
+    // owner's, but the real link is the site's answer
+    const dyn = S.dynMail ? [...S.dynMail] : [];
+    if (dyn.length && !siteEmailKnown(S)) {
+      const dynHome = dyn.some(u => ukey(u) === S.homeKey);
+      const urls = [...dyn.filter(u => ukey(u) !== S.homeKey).slice(0, 1), ...(em ? [] : [S.contact && S.contact.thin ? S.contact.url : '', ...S.missed])];
+      return { home: dynHome ? home : '', urls: [...new Set(urls.filter(Boolean))].slice(0, dynHome ? 1 : 2) };
+    }
     if (mode === 'auto') {
       if (em) return null;
       const urls = [S.contact && S.contact.thin ? S.contact.url : '', ...S.missed].filter(Boolean).slice(0, 2);
@@ -1749,12 +1944,41 @@ const CDF = (() => {
   // registration desks etc. (people and organisations the site writes ABOUT), platform/vendor addresses, and
   // technical/legal role addresses (privacy@, dpo@, jobs@, billing@...) when a better address exists.
   // ==========================================================================
+  // The site's brand in the address: acme.de <-> info@acme.com, lagrangebalneo.be <-> lagrangebalneo@gmail.com,
+  // la-grange.be <-> lagrange.info@outlook.com
+  function brandEmail(S, e) {
+    if (!S.reg) return false;
+    const norm = s => String(s).toLowerCase().replace(/[^a-z0-9]/g, '');
+    const at = e.indexOf('@'), d = e.slice(at + 1), rawLocal = e.slice(0, at), loc = norm(rawLocal);
+    const b = norm(S.reg.split('.')[0]);
+    if (b.length >= 3 && norm(regDomain(d).split('.')[0]) === b) return true;
+    if (VENDOR_DOM.test(d)) return false;
+    if (b.length >= 4 && loc.includes(b)) return true;
+    // a shortened brand ("lagrange@" for lagrangebalneo.be) - long enough not to be a common word
+    return loc.length >= 6 && loc.length * 2 >= b.length && b.startsWith(loc) && !ROLE.test(rawLocal);
+  }
+  // Written next to the email: the site says whose address it is (imprint / legal notice / about page)
+  const OWNER_CTX = /(?:^|[^\p{L}])(?:[ée]dit[ée]e? par|[ée]diteur|propri[ée]taire|responsable(?: de (?:la )?publication)?|directeur de (?:la )?publication|g[ée]rant|exploit[ée] par|edited by|published by|publisher|owner|owned by|operated by|run by|managed by|maintained by|herausgeber|inhaber(?:in)?|verantwortlich|betreiber|gesch[äa]ftsf[üu]hr\w*|titular|propietari[oa]|gestionad[oa] por|eigenaar|uitgever|beheerd door|verantwoordelijke|titolare|gestit[oa] da|propriet[àa]rio|w[łl]a[śs]ciciel|wydawca|運営者|運営会社|発行者|代表者)(?![\p{L}])/iu;
+  // the owner words come shortly BEFORE this address, with no other address in between ("Éditeur responsable :
+  // Jean Dupont, jean@gmail.com" - not "...maintained by AdThrive ... contact us at privacy@site and AdThrive at info@adthrive.com")
+  function ownerNear(S, e) {
+    const all = (S.ctxAll && S.ctxAll.get(e)) || '';
+    for (const ctx of all.split(' | ')) {
+      const low = ctx.toLowerCase();
+      for (let i = low.indexOf(e); i >= 0; i = low.indexOf(e, i + 1)) {
+        let win = ctx.slice(Math.max(0, i - 90), i);
+        const lastAt = win.lastIndexOf('@');
+        if (lastAt >= 0) win = win.slice(win.indexOf(' ', lastAt) + 1 || win.length);
+        if (OWNER_CTX.test(win)) return true;
+      }
+    }
+    return false;
+  }
   function emailRelevance(S, e, m) {
     const d = e.slice(e.indexOf('@') + 1);
     if (m.own) return 'own';
     if (VENDOR_DOM.test(d)) return '';
-    const brand = s => regDomain(s).split('.')[0];
-    if (S.reg && brand(d).length >= 3 && brand(d) === brand(S.reg)) return 'brand';
+    if (brandEmail(S, e)) return 'brand';
     if (S.keywordEmails.has(e)) return 'keyword';
     const urls = srcOf(S, 'email|' + e);
     if (urls.length >= 5) return 'sitewide';
@@ -1764,6 +1988,8 @@ const CDF = (() => {
     const cu = S.contact ? ukey(S.contact.url) : '', keys = urls.map(ukey), ps = k => (depth(k) <= 2 ? S.pageScore.get(k) || 0 : 0);
     if (keys.some(k => k === S.homeKey || k === cu || ps(k) >= 9)) return 'contact';
     if (keys.some(k => ps(k) >= 5)) return 'about';
+    // "Édité par / Published by / Inhaber ... <email>" on a page near the top of the site (not a deep news post)
+    if (keys.some(k => depth(k) <= 2) && ownerNear(S, e)) return 'owner';
     return '';
   }
 
@@ -1774,6 +2000,12 @@ const CDF = (() => {
     const em = [...S.emails].sort((a, b) => rk.get(b[0]).score - rk.get(a[0]).score || a[1].n - b[1].n);
     const local = e => e.slice(0, e.indexOf('@'));
     let keep = em.filter(([e, m]) => emailRelevance(S, e, m));
+    // Other addresses of an organisation the site already gives as its contact (www.medchem.be is run by
+    // LD Organisation: info@ldorganisation.com in the footer, secretariat@ldorganisation.com on an inner page)
+    // (never for Gmail & co: one blogger's Gmail must not let every commenter's Gmail in)
+    const orgDomains = new Set(keep.map(([e]) => e.slice(e.indexOf('@') + 1)).filter(d => !FREEMAIL.test(d) && !VENDOR_DOM.test(d)));
+    keep = keep.concat(em.filter(([e]) => !keep.some(x => x[0] === e) && orgDomains.has(e.slice(e.indexOf('@') + 1))));
+    keep.sort((a, b) => S.rank.get(b[0]).score - S.rank.get(a[0]).score || a[1].n - b[1].n);
     // technical / legal role addresses only when nothing better is there
     if (keep.some(([e]) => !TECH_ROLE.test(local(e))))
       keep = keep.filter(([e]) => !TECH_ROLE.test(local(e)) || S.keywordEmails.has(e));
@@ -1892,6 +2124,8 @@ const CDF = (() => {
     if (S.blocked) notes.push('Bot protection detected');
     if (S.foreignRedirects) notes.push(`${S.foreignRedirects} redirect(s) to another domain were ignored`);
     if (r.rendered) notes.push('Read with browser');
+    if (S.dynMail && S.dynMail.size && !S.rendered && !siteEmailKnown(S))
+      notes.push('The site\'s email link is filled in by JavaScript (' + [...S.dynMail][0] + ') - use Smart / Deep mode to read it, or open the page');
     if (S.budgetStopReason) notes.push(`Scan stopped at the ${S.budgetStopReason}; unvisited pages may contain additional results`);
     if (S.unsafeBlocked) notes.push(`${S.unsafeBlocked} non-public URL(s) blocked for safety`);
     if (!main && low) notes.push('Only low-confidence contacts');
@@ -1957,7 +2191,7 @@ const CDF = (() => {
   // Single page, no network: used by the fixture tests
   function extractPage(html, url) {
     const S = newState(new URL(url).hostname.replace(/^www\./, ''), MODES.fast, new AbortController().signal);
-    setHost(S, url); S.pages = 1;
+    setHost(S, url); S.pages = 1; S.homeKey = ukey(url); // the one page read is the page the user looks at
     const info = extract(html, url, S, false);
     S.contact = null; void info;
     return finalize(S, 0, 'fast');
@@ -2087,5 +2321,5 @@ const CDF = (() => {
     return { html: document.documentElement.outerHTML + '<div>' + extra.join('') + '</div>', url: location.href };
   }
 
-  return { scan, extractPage, isBlocked, score, MODES, WORKERS, SOC_KEYS, hasContacts, hasLinks, statusOf, chromeRenderer, mxChecker, setFetch, version: '3.8.9' };
+  return { scan, extractPage, isBlocked, score, MODES, WORKERS, SOC_KEYS, hasContacts, hasLinks, statusOf, chromeRenderer, mxChecker, setFetch, version: '3.8.10' };
 })();
