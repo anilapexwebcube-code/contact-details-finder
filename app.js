@@ -1100,13 +1100,35 @@ function sheet(forCsv = false) {
   // Excel runs cells starting with = + - @ as formulas when it opens a CSV ("+91 98765..." -> #NAME?).
   // A leading tab keeps them as text; .xlsx stores typed strings, so it needs no guard.
   const safe = v => (forCsv && typeof v === 'string' && /^[=+\-@]/.test(v) ? '\t' + v : v);
+  // Each email goes in ONE email column only: Best email > Guest-post keyword-matched > Emails > Other (low).
+  // Only selected columns claim an email, so with "Best email" switched off it still shows under Emails.
+  const on = key => exportColumns[key] !== false;
+  const emailColumns = r => {
+    const taken = new Set(), out = {};
+    const claim = (key, list) => {
+      const keep = [];
+      for (const email of list || []) {
+        const k = String(email).toLowerCase();
+        if (!email || taken.has(k)) continue;
+        if (on(key)) taken.add(k);
+        keep.push(email);
+      }
+      out[key] = keep.join(', ');
+    };
+    claim('best-email', r.bestEmail ? [r.bestEmail] : []);
+    claim('keyword-emails', r.keywordEmails);
+    claim('emails', r.emails);
+    claim('low-emails', r.emailsLow);
+    return out;
+  };
   const rs = visibleResults().map(r => {
+    const ec = emailColumns(r);
     const row = {
       Domain: r.domain,
       Status: r.status,
-      'Best email': r.bestEmail || '',
-      Emails: r.emails.join(', '),
-      'Guest-post keyword-matched emails': (r.keywordEmails || []).join(', '),
+      'Best email': ec['best-email'],
+      Emails: ec.emails,
+      'Guest-post keyword-matched emails': ec['keyword-emails'],
       'Guest-post keyword evidence': Object.entries(r.keywordEmailEvidence || {}).map(([email, pages]) =>
         `${email}: ${pages.map(page => {
           const matches = (page.matches || []).map(match =>
@@ -1120,7 +1142,7 @@ function sheet(forCsv = false) {
       ).join('; '),
       Phones: r.phones.join(', '),
       WhatsApp: r.whatsapp.join(', '),
-      'Other emails (low confidence)': (r.emailsLow || []).join(', '),
+      'Other emails (low confidence)': ec['low-emails'],
       'Other phones (low confidence)': (r.phonesLow || []).join(', '),
       Facebook: r.facebook,
       Instagram: r.instagram,
@@ -1473,19 +1495,20 @@ function initTheme() {
 // ---- Version badge: always the version from manifest.json (the text in app.html is only the fallback) ----
 function initVersion() {
   try {
-    const v = chrome.runtime.getManifest().version.split('.').slice(0, 2).join('.');
+    const v = chrome.runtime.getManifest().version; // full version (3.8.8), not cut to 3.8
     const b = document.querySelector('.pro-badge');
     if (b && v) b.textContent = 'v' + v + ' Pro';
   } catch (e) { /* opened outside the extension: keep the static text */ }
 }
 
 // ---- Email domain check (MX over DNS-over-HTTPS) ----
-// Off by default: when on, every email domain found is sent to Cloudflare's DNS resolver
+// On by default (a dead or mistyped email domain is flagged instead of handed to the team); every email domain
+// found is sent to Cloudflare's DNS resolver. Turning it off is remembered.
 const mxOn = () => $('mx-toggle').getAttribute('aria-checked') === 'true';
 
 function initMxToggle() {
   const btn = $('mx-toggle');
-  btn.setAttribute('aria-checked', String(localStorage.getItem('cdf_mx') === 'on'));
+  btn.setAttribute('aria-checked', String(localStorage.getItem('cdf_mx') !== 'off'));
   btn.onclick = () => {
     const on = !mxOn();
     btn.setAttribute('aria-checked', String(on));

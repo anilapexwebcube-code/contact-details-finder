@@ -20,7 +20,7 @@
         <div class="brand-titles">
           <div class="title-row">
             <h1>Contact Details Finder</h1>
-            <span class="pro-badge">v3.8.7 Pro</span>
+            <span class="pro-badge">v3.8.8 Pro</span>
           </div>
           <p class="tagline">Find contact details and guest-post opportunities, with source-linked results</p>
         </div>
@@ -316,8 +316,8 @@
             <span id="count" class="counter-pill">One domain per line</span>
           </div>
 
-          <!-- Optional email domain check: off by default, because it sends the found email domains to Cloudflare's DNS -->
-          <button type="button" class="switch-row" id="mx-toggle" role="switch" aria-checked="false"
+          <!-- Email domain check: on by default (catches dead / mistyped domains like "info@energlaze.in"); it sends the found email domains to Cloudflare's DNS -->
+          <button type="button" class="switch-row" id="mx-toggle" role="switch" aria-checked="true"
             title="Looks up each found email domain's mail server (MX) at Cloudflare DNS-over-HTTPS, so those domains are sent to Cloudflare. Emails on domains that can't receive mail move to the low-confidence list.">
             <span class="switch-text">
               <span class="switch-title">Verify email domains</span>

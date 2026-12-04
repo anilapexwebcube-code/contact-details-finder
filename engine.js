@@ -1,5 +1,5 @@
 /* ==========================================================================
-   CONTACT DETAILS FINDER PRO - EXTRACTION ENGINE (v3.8.7)
+   CONTACT DETAILS FINDER PRO - EXTRACTION ENGINE (v3.8.8)
    Fetch crawler + extractors + background-tab renderer. No UI code lives here,
    so the same file runs in the extension page and in the Node benchmark (bench/).
    Needs globals: fetch, DOMParser, libphonenumber (vendor/), CDF_TLDS (tlds.js)
@@ -22,7 +22,18 @@ const CDF = (() => {
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   const safeDec = s => { try { return decodeURIComponent(s); } catch (e) { return s; } };
   const cf = h => { const k = parseInt(h.substr(0, 2), 16); let s = ''; for (let i = 2; i < h.length; i += 2) s += String.fromCharCode(parseInt(h.substr(i, 2), 16) ^ k); return s; };
-  const ukey = u => String(u).replace(/^https?:\/\/(www\.)?/i, '').replace(/[#?].*$/, '').replace(/\/+$/, '').toLowerCase();
+  // Page identity key. Query strings are dropped EXCEPT parameters that name a page (WordPress plain permalinks
+  // "?page_id=13", Joomla "?option=..&view=..", OpenCart "?route=information/contact"), otherwise every such page
+  // collapses into the homepage key and is never visited.
+  const KEEP_Q = /^(?:page_id|p|pagename|post|post_id|id|nid|pid|article|articleid|option|view|itemid|route|sida|side|seite|pagina)$/i;
+  const ukey = u => {
+    let s = String(u).replace(/^https?:\/\/(www\.)?/i, '').replace(/#.*$/, '');
+    const qi = s.indexOf('?');
+    const q = qi < 0 ? '' : s.slice(qi + 1).split('&').filter(kv => KEEP_Q.test(kv.split('=')[0])).sort().join('&');
+    if (qi >= 0) s = s.slice(0, qi);
+    s = s.replace(/\/+$/, '').toLowerCase();
+    return q ? s + '?' + q.toLowerCase() : s;
+  };
   const SLD = /^(co|com|net|org|gov|edu|ac|or|ne|go|gob|nic|ltd|plc|sch|mil|info|biz|firm|gen|ind|res|web)$/;
   const regDomain = h => {
     const p = String(h).replace(/^www\./, '').split('.');
@@ -456,7 +467,29 @@ const CDF = (() => {
     const match = /\b((?:Dr|Doctor|Prof|Professor)\.?\s+[A-Z][\p{L}'’-]+(?:\s+[A-Z][\p{L}'’-]+)?)\b/u.exec(context);
     return match ? match[1].replace(/\s+/g, ' ').trim() : '';
   }
+  // A position written right before the person ("Secretary / Bjørn Einar Dahl / University of Oslo / b.e.dahl@...")
+  // labels the email with that role - officers of a society, editors of a magazine, owners of a business.
+  const EMAIL_POSITIONS = [
+    [/^(?:vice[- ]?president|vice[- ]?chair\w*|nestleder|nestformann|vice ?ordf[oö]rande|n[aæ]stformand)\b/, 'Vice president'],
+    [/^(?:president|chair(?:man|woman|person)?|styreleder|leder|ordf[oö]rande|formand|formann|puheenjohtaja|vorsitzende[rn]?|pr[eé]sident(?:e)?)\b/, 'President / chair'],
+    [/^(?:general secretary|secretary[- ]general|secretary|sekret[aæä]r(?:are)?|sekreterare|sihteeri|schriftf[uü]hrer|secr[eé]taire|secretario)\b/, 'Secretary'],
+    [/^(?:treasurer|kasserer|kass[oö]r|kasserer|rahastonhoitaja|schatzmeister|tr[eé]sorier|tesorero)\b/, 'Treasurer'],
+    [/^(?:editor[- ]in[- ]chief|chief editor|managing editor|ansvarlig redakt[oøö]r|chefredakteur|r[eé]dacteur en chef)\b/, 'Editor-in-chief'],
+    [/^(?:editor|redakt[oøö]r|redakteur|r[eé]dacteur|redactor|redattore)\b/, 'Editor'],
+    [/^(?:co-?founder|founder|grunnlegger|grundare|gr[uü]nder)\b/, 'Founder'],
+    [/^(?:owner|eier|[aä]gare|inhaber)\b/, 'Owner'],
+    [/^(?:ceo|chief executive|managing director|general manager|daglig leder|vd|verkst[aä]llande direkt[oö]r|gesch[aä]ftsf[uü]hrer|administrerende direkt[oø]r|direkt[oø]r|director)\b/, 'CEO / director'],
+    [/^(?:publisher|utgiver|utgivare|herausgeber)\b/, 'Publisher'],
+    [/^(?:board member|styremedlem|styrelseledamot|bestyrelsesmedlem)\b/, 'Board member']
+  ];
+  function emailPosition(context) {
+    const head = String(context).trim().toLowerCase().slice(0, 40);
+    for (const [pattern, label] of EMAIL_POSITIONS) if (pattern.test(head)) return label;
+    return '';
+  }
   function emailLabel(email, context = '') {
+    const position = emailPosition(context);
+    if (position) return position;
     const purpose = emailPurpose(context);
     if (purpose) return purpose;
     const local = email.slice(0, email.indexOf('@'));
@@ -512,7 +545,7 @@ const CDF = (() => {
       tld = tld.slice(0, k);
     }
     labels.push(tld);
-    dom = labels.join('.').toLowerCase(); local = local.toLowerCase();
+    dom = labels.join('.').toLowerCase().replace(/^www\.(?=[^.]+\.)/, ''); local = local.toLowerCase(); // "contact@www.acme.com" is a typo
     if (!/^[a-z0-9][a-z0-9._%+\-]{0,63}$/.test(local) || /\.\./.test(local) || /\.$/.test(local) || /^[a-f0-9]{16,}$/.test(local)) return null;
     if (!/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}$/.test(dom)) return null;
     const em = local + '@' + dom;
@@ -1245,7 +1278,7 @@ const CDF = (() => {
       host: '', site: '', reg: '', brand: '', origin: '', homeKey: '',
       emails: new Map(), emailLabels: new Map(), emailEvidence: new Map(), keywordEmails: new Set(), keywordEmailMain: new Set(), keywordEmailEvidence: new Map(), currentKeywordEvidence: [], keywordPageEvidence: new Map(), pageKeywords: [], emailSource: '', phones: new Map(), wa: new Map(), soc: {}, addr: new Set(), srcs: new Map(), curUrl: '',
       hint: { tld: null, lang: new Map(), langOnly: new Map(), ld: new Map(), cc: new Map() },
-      seen: new Set(), pool: new Map(), pages: 0, attempts: 0, renderPages: 0, pagesInFlight: 0, keywordInFlight: 0, keywordVisited: 0, movedTo: '',
+      seen: new Set(), pool: new Map(), pages: 0, attempts: 0, renderPages: 0, pagesInFlight: 0, keywordInFlight: 0, keywordVisited: 0, movedTo: '', pageScore: new Map(),
       contact: null, onContact: false, blocked: false, shell: false, rendered: false, homeErr: null, discovery: null, foreignRedirects: 0,
       forms: [], formPages: new Set(),   // contact forms seen (url, kind, name) / pages whose HTML was checked for forms
       missed: [], renderBlocked: false, budgetStopReason: '' // contact-like pages a bot check / slowness kept from the crawler; a browser check that never let us in
@@ -1415,6 +1448,7 @@ const CDF = (() => {
     try { path = new URL(p.url).pathname; } catch (e) {}
     // Contact page = contact-like URL, or a link literally labelled "Contact" (not just "Stay in touch")
     const cs = Math.max(score(path), item.kind === 'link' && item.text >= 9 ? item.text : 0);
+    S.pageScore.set(fk, Math.max(score(path), item.kind === 'link' ? item.text || 0 : 0)); // what kind of page (contact 9+, about 5+) - for the email filter
     const info = extract(p.html, p.url, S, cs >= 6, item.keywordEvidence || []);
     if (cs >= 6 && (!S.contact || cs > S.contact.score)) S.contact = { url: p.url, score: cs, thin: info.textLen < 500 || info.spa, jsOnly: info.spa || info.textLen < 200 };
     take(S, info.links, 'link');
@@ -1548,6 +1582,7 @@ const CDF = (() => {
       if (!S.host) setHost(S, p.url);
       let cs = 0;
       if (!isHome) { try { cs = score(new URL(p.url).pathname); } catch (e) {} }
+      if (!isHome && !S.pageScore.has(ukey(p.url))) S.pageScore.set(ukey(p.url), cs);
       const info = extract(p.html, p.url, S, cs >= 6, S.keywordPageEvidence.get(ukey(p.url)) || []);
       S.renderPages++;
       if (isHome) { S.blocked = false; take(S, info.links, 'link'); }
@@ -1638,7 +1673,7 @@ const CDF = (() => {
   // The emails a result shows: up to 20 main (conf >= 2) and 10 low-confidence
   // ==========================================================================
   // EMAIL PRIORITY: scores every email so the best one to write to can be highlighted.
-  // It only ranks and explains; it never removes an email.
+  // It only ranks and explains; removing unrelated emails is the outreach filter's job (below).
   // ==========================================================================
   const TOP_ROLE = /^(?:contact(?:[-._]?us)?|hello|hi|hey|info|information|enquir\w*|inquir\w*|mail|office|connect|team|general|talk|reach|write|say)(?![a-z])/;
   const BIZ_ROLE = /^(?:sales|business|biz|partner\w*|collab\w*|advertis\w*|ads?|pr|press|media|marketing|editor\w*|submit|submission\w*|guest\w*|contribut\w*|brand\w*|work|booking\w*|order\w*)(?![a-z])/;
@@ -1681,11 +1716,55 @@ const CDF = (() => {
     return { score: Math.max(0, Math.min(100, s)), pro, con, noMx: !!m.noMx };
   }
 
+  // ==========================================================================
+  // OUTREACH FILTER: only emails that reach THIS website are shown.
+  // Kept: the site's own domain (or the same brand on another TLD), emails on a write-for-us / keyword page,
+  // and other-domain emails the site gives as its own (contact page, homepage/footer, About / imprint page -
+  // e.g. a society's President / Secretary at their university address, a blogger's Gmail - or on 5+ pages).
+  // Skipped: other-domain addresses that only appear in news posts, articles, event announcements,
+  // registration desks etc. (people and organisations the site writes ABOUT), platform/vendor addresses, and
+  // technical/legal role addresses (privacy@, dpo@, jobs@, billing@...) when a better address exists.
+  // ==========================================================================
+  function emailRelevance(S, e, m) {
+    const d = e.slice(e.indexOf('@') + 1);
+    if (m.own) return 'own';
+    if (VENDOR_DOM.test(d)) return '';
+    const brand = s => regDomain(s).split('.')[0];
+    if (S.reg && brand(d).length >= 3 && brand(d) === brand(S.reg)) return 'brand';
+    if (S.keywordEmails.has(e)) return 'keyword';
+    const urls = srcOf(S, 'email|' + e);
+    if (urls.length >= 5) return 'sitewide';
+    // a contact / about page of the SITE sits near the top ("/kontakt", "/om-oss/styret", "?page_id=5");
+    // "/om-oss/.../kontaktopplysninger-om-landets-stottekolleger/more-og-romsdal" is a directory of other people
+    const depth = k => k.replace(/\?.*$/, '').split('/').length - 1;
+    const cu = S.contact ? ukey(S.contact.url) : '', keys = urls.map(ukey), ps = k => (depth(k) <= 2 ? S.pageScore.get(k) || 0 : 0);
+    if (keys.some(k => k === S.homeKey || k === cu || ps(k) >= 9)) return 'contact';
+    if (keys.some(k => ps(k) >= 5)) return 'about';
+    return '';
+  }
+
+  const MAX_SHOWN = 8;
   function shownEmails(S) {
     const cu = S.contact ? S.contact.url : '', rk = S.rank = new Map();
     S.emails.forEach((m, e) => rk.set(e, rankEmail(S, e, m, srcOf(S, 'email|' + e), cu)));
     const em = [...S.emails].sort((a, b) => rk.get(b[0]).score - rk.get(a[0]).score || a[1].n - b[1].n);
-    return { hi: em.filter(x => x[1].conf >= 2), lo: em.filter(x => x[1].conf < 2) };
+    const local = e => e.slice(0, e.indexOf('@'));
+    let keep = em.filter(([e, m]) => emailRelevance(S, e, m));
+    // technical / legal role addresses only when nothing better is there
+    if (keep.some(([e]) => !TECH_ROLE.test(local(e))))
+      keep = keep.filter(([e]) => !TECH_ROLE.test(local(e)) || S.keywordEmails.has(e));
+    // a staff directory (30 personal addresses) buries the useful ones: show the best MAX_SHOWN by priority
+    // (role / contact addresses rank first); keyword-page emails always stay
+    S.extraEmails = 0;
+    if (keep.length > MAX_SHOWN) {
+      const top = new Set(keep.slice(0, MAX_SHOWN).map(x => x[0]));
+      const before = keep.length;
+      keep = keep.filter(([e]) => top.has(e) || S.keywordEmails.has(e));
+      S.extraEmails = before - keep.length;
+    }
+    const shown = new Set(keep.map(x => x[0]));
+    S.skippedEmails = em.map(x => x[0]).filter(e => !shown.has(e));
+    return { hi: keep.filter(x => x[1].conf >= 2), lo: keep.filter(x => x[1].conf < 2) };
   }
 
   // The one "has contacts" rule. Found = a way to actually reach the business: an email, a phone, WhatsApp
@@ -1723,6 +1802,7 @@ const CDF = (() => {
       formStatus: '', formUrl: '', formNote: ''
     };
     r.scanErrors = scanErrorDetails(S);
+    r.emailsSkipped = (S.skippedEmails || []).slice(0, 20); // not shown; kept for debugging the outreach filter
     SOC_KEYS.forEach(k => { r[k] = S.soc[k] ? bestSoc(S.soc[k]) : ''; });
     // Where each detail was found (hover popup). Keys are "type|value" exactly as the row shows them.
     const src = {}, put = (id, key) => { const u = srcOf(S, id); if (u.length) src[key] = u; };
@@ -1773,6 +1853,9 @@ const CDF = (() => {
     Object.assign(r, formResult(S));
     r.status = statusOf(r);
     if (S.movedTo) notes.push('Site redirects to ' + S.movedTo + ' (scanned there)');
+    const unrelated = (S.skippedEmails || []).length - (S.extraEmails || 0);
+    if (unrelated > 0) notes.push(`${unrelated} unrelated email(s) skipped (other people / organisations, not the site's contact)`);
+    if (S.extraEmails) notes.push(`${S.extraEmails} more staff email(s) on the site not shown (top ${MAX_SHOWN} kept)`);
     if (S.blocked) notes.push('Bot protection detected');
     if (S.foreignRedirects) notes.push(`${S.foreignRedirects} redirect(s) to another domain were ignored`);
     if (r.rendered) notes.push('Read with browser');
@@ -1962,5 +2045,5 @@ const CDF = (() => {
     return { html: document.documentElement.outerHTML + '<div>' + extra.join('') + '</div>', url: location.href };
   }
 
-  return { scan, extractPage, isBlocked, score, MODES, WORKERS, SOC_KEYS, hasContacts, hasLinks, statusOf, chromeRenderer, mxChecker, setFetch, version: '3.8.7' };
+  return { scan, extractPage, isBlocked, score, MODES, WORKERS, SOC_KEYS, hasContacts, hasLinks, statusOf, chromeRenderer, mxChecker, setFetch, version: '3.8.8' };
 })();
