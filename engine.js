@@ -1,5 +1,5 @@
 /* ==========================================================================
-   CONTACT DETAILS FINDER PRO - EXTRACTION ENGINE (v3.8.8)
+   CONTACT DETAILS FINDER PRO - EXTRACTION ENGINE (v3.8.9)
    Fetch crawler + extractors + background-tab renderer. No UI code lives here,
    so the same file runs in the extension page and in the Node benchmark (bench/).
    Needs globals: fetch, DOMParser, libphonenumber (vendor/), CDF_TLDS (tlds.js)
@@ -94,7 +94,7 @@ const CDF = (() => {
 
   // Bot walls: trust Cloudflare's header and challenge-page signatures, NOT the word "captcha"
   // (reCAPTCHA sits on half the contact forms on the web).
-  const CH_TITLE = /<title[^>]*>\s*(just a moment|attention required|access denied|security check|verify you are human|ddos-guard|one more step|checking your browser|please wait\.{0,3}\s*<|robot or human|are you a robot|human verification|pardon our interruption|request rejected)/i;
+  const CH_TITLE = /<title[^>]*>\s*(just a moment|attention required|access denied|security check|verify you are human|ddos-guard|one more step|checking your browser|please wait\.{0,3}\s*<|robot or human|are you a robot|human verification|pardon our interruption|request rejected|access to this page has been denied|robot challenge)/i;
   const CH_BODY = /cf-browser-verification|_cf_chl_opt|__cf_chl_|cf-challenge|_Incapsula_Resource|Incapsula incident ID|px-captcha|captcha-delivery\.com|geo\.captcha-delivery|ddos-guard\.net|sgcaptcha|Sucuri WebSite Firewall|perimeterx|Reference&#32;&#35;|errors\.edgesuite\.net/i;
   const CH_200 = /_cf_chl_opt|cf-browser-verification|px-captcha|captcha-delivery\.com|_Incapsula_Resource|\/\.well-known\/sgcaptcha/i;
   function isBlocked(status, headers, html) {
@@ -102,7 +102,10 @@ const CDF = (() => {
     const head = html.slice(0, 8000);
     if (status === 403 || status === 429 || status === 503) return CH_TITLE.test(head) || CH_BODY.test(html.slice(0, 30000));
     if (html.length < 60000 && CH_TITLE.test(head)) return true;
-    return html.length < 30000 && CH_200.test(html);
+    // Imperva/Incapsula (and others) also put their script on ordinary pages: a page with a real title and
+    // links is the site itself (www.jinsekigun.jp), a challenge page has neither.
+    const realPage = /<title[^>]*>\s*[^<\s][^<]{2,}/i.test(head) && (html.match(/<a\s[^>]*href=/gi) || []).length >= 3;
+    return html.length < 30000 && CH_200.test(html) && !realPage;
   }
 
   // Page requests. The extension fetches directly (host permissions); a website can't (CORS),
@@ -160,7 +163,9 @@ const CDF = (() => {
     // "contribute / guest post" in other languages (no/sv/da, de, nl, fr, es, it, pt)
     bidra: 5, gjesteinnlegg: 5, gjesteblogg: 5, gjesteskribent: 5, gastinlagg: 5, gastskribent: 5, gaesteindlaeg: 5,
     gastbeitrag: 5, gastartikel: 5, gastautor: 5, gastblog: 5, gastschrijver: 5, bijdrage: 5, bijdragen: 5,
-    redacteur: 3, redactor: 3, redattore: 3
+    redacteur: 3, redactor: 3, redattore: 3,
+    // Japanese romaji paths: /otoiawase/, /tokushoho/, /tokutei/, /gaiyou/
+    toiawase: 10, tokusho: 7, tokutei: 7, gaiyo: 5
   };
   // Weak words only count as a whole word or a common compound ("getintouch", "reachus", "privacypolicy")
   const KW_WEAK = {
@@ -178,7 +183,12 @@ const CDF = (() => {
     ['customer-service', 5], ['customer service', 5], ['customer-care', 5], ['customer care', 5],
     ['write for', 5], ['skriv for oss', 5], ['skriv for os', 5], ['skriv til oss', 5], ['schreib fur uns', 5], ['schreiben sie fur uns', 5],
     ['schrijf voor ons', 5], ['ecrivez pour nous', 5], ['ecrire pour nous', 5], ['article invite', 5], ['escribe para nosotros', 5],
-    ['escriba para nosotros', 5], ['escreva para nos', 5], ['scrivi per noi', 5], ['articolo ospite', 5], ['guest article', 5]
+    ['escriba para nosotros', 5], ['escreva para nos', 5], ['scrivi per noi', 5], ['articolo ospite', 5], ['guest article', 5],
+    // Japanese: "お問合わせ" spelling, and the pages Japanese law makes a business publish its details on
+    // (特定商取引法に基づく表記, 会社概要, 運営者情報) - they very often carry the email when the contact page is a form.
+    // Japanese privacy pages name a contact desk (お客さま相談室 / 窓口) with the operator's email.
+    ['問合わせ', 10], ['特定商取引', 7], ['特商法', 7], ['運営者情報', 7], ['運営会社', 6], ['会社概要', 6], ['会社情報', 5],
+    ['企業情報', 5], ['サイト運営', 6], ['当サイトについて', 5], ['プライバシー', 5], ['個人情報', 5]
   ];
   // Edit distance where swapping two neighbours counts as one typo ("conatct" = 1, "connect" = 2)
   const osa = (a, b) => {
@@ -905,11 +915,17 @@ const CDF = (() => {
   const JUNK_PATH = /(?:^|\/)(?:feed|rss|atom|wp-login|wp-admin|login|log-in|signin|sign-in|register|signup|cart|basket|checkout|my-?account|account|search|tag|tags|category|categories|author|page|wp-json|xmlrpc|cdn-cgi|amp)(?:\/|$|\.)|[?&](?:replytocom|share|add-to-cart|s|q|page|p|lang|orderby|filter)=|\.(?:xml|json|rss|txt|ics)$/i;
   const PLAIN_STOP = /^(us|me|you|them|it|him|her|look|find|visit|here|there|online|available|located|based|stay|meet|arrive|start|open|is|are|be|or|and)$/; // "find us at acme dot com"
 
+  // Chrome checks the extension's CSP against every inline handler (onclick=, onerror=...) even inside an inert
+  // DOMParser document, and logs a "violates the following Content Security Policy" error for each one (nothing
+  // runs). Renaming the attributes before parsing keeps the Errors page clean; emails in them are still read from
+  // the raw HTML.
+  const noInlineHandlers = html => html.replace(/<[a-z][^>]*>/gi, tag => tag.replace(/(\s)on([a-z]+\s*=)/gi, '$1data-cdf-on$2'));
+
   function extract(html, pageUrl, S, isContact, inheritedKeywordEvidence = []) {
     S.onContact = !!isContact;
     S.curUrl = pageUrl;
     S.emailSource = 'HTML source';
-    const doc = new DOMParser().parseFromString(html, 'text/html');
+    const doc = new DOMParser().parseFromString(noInlineHandlers(html), 'text/html');
     const raw = (html.length > RAW_MAX ? html.slice(0, RAW_MAX) : html).replace(/\\\//g, '/').replace(/\\u0040/gi, '@').replace(/\\u002f/gi, '/');
     const root = doc.documentElement, links = [];
     const visibleText = texts(doc.body);
@@ -1652,7 +1668,15 @@ const CDF = (() => {
         p.then(v => { signal.removeEventListener('abort', stop); res(v); });
       });
     }
-    return { check };
+    // Does the host name exist at all (A / AAAA)? true / false (NXDOMAIN or no address) / null (unknown)
+    const hostCache = new Map();
+    function exists(host) {
+      const h = String(host).toLowerCase();
+      if (!hostCache.has(h)) hostCache.set(h, Promise.all([query(h, 'A'), query(h, 'AAAA')])
+        .then(ip => ip.some(x => x && x.length) ? true : ip.includes(null) ? null : false).catch(() => null));
+      return hostCache.get(h);
+    }
+    return { check, exists };
   }
 
   let sharedMx = null; // used when a caller passes mxCheck: true instead of its own checker
@@ -1679,7 +1703,7 @@ const CDF = (() => {
   const BIZ_ROLE = /^(?:sales|business|biz|partner\w*|collab\w*|advertis\w*|ads?|pr|press|media|marketing|editor\w*|submit|submission\w*|guest\w*|contribut\w*|brand\w*|work|booking\w*|order\w*)(?![a-z])/;
   const SUP_ROLE = /^(?:support|help\w*|care|customer\w*|service\w*|assist\w*|cs)(?![a-z])/;
   const OWN_ROLE = /^(?:admin\w*|owner|manager|ceo|founder|director)(?![a-z])/;
-  const TECH_ROLE = /^(?:webmaster|postmaster|hostmaster|root|abuse|dmca|copyright|legal|privacy|gdpr|dpo|compliance|security|billing|accounts?|finance|invoice|payments?|hr|jobs?|careers?|recruit\w*|unsubscribe|bounce|newsletter|notifications?|alerts?|spam|licen[cs]e)(?![a-z])/;
+  const TECH_ROLE = /(?:^|[-._])(?:webmaster|postmaster|hostmaster|root|abuse|dmca|copyright|legal|privacy|gdpr|dpo|compliance|security|billing|accounts?|finance|invoice|payments?|hr|jobs?|careers?|recruit\w*|unsubscribe|bounce|newsletter|notifications?|alerts?|spam|licen[cs]e)(?![a-z])/;
   const VENDOR_DOM = /(?:^|\.)(?:wordpress|automattic|wp|gravatar|elementor|envato|themeforest|shopify|wix|squarespace|godaddy|hostinger|bluehost|siteground|namecheap|cloudflare|google|sentry|jetpack|mailchimp|sendgrid|wpengine|kinsta|weebly|blogger|blogspot|medium|substack|facebook|instagram|twitter|linkedin|youtube|apple|microsoft|amazon|paypal|stripe|w3|schema|example|domain)\.(?:com|net|org|io|co|me|org\.uk)$/;
   const articleLike = u => {
     try { const p = new URL(u).pathname; return /\/(?:19|20)\d{2}\/\d{1,2}\//.test(p) || p.split('/').filter(Boolean).length >= 3 || (p.match(/-/g) || []).length >= 5; } catch (e) { return false; }
@@ -1840,10 +1864,19 @@ const CDF = (() => {
     if (!S.host) {
       r.status = 'Unreachable';
       const errs = S.homeErr || [];
-      notes.push(S.blocked ? 'Bot protection detected' : !errs.length ? 'Site did not respond'
+      const status = (errs.find(e => e.status) || {}).status;
+      const noAnswer = errs.length && errs.every(e => e.err === 'timeout' || e.err === 'network');
+      notes.push(S.blocked ? 'Bot protection detected (the site shows a security check to automated visitors)'
+        : S.dnsExists === false ? 'Domain does not exist (no DNS record) - expired or mistyped'
+        : !errs.length ? 'Site did not respond'
         : errs.some(e => e.err === 'foreign-redirect') ? 'Site redirected to ' + ((errs.find(e => e.to) || {}).to || 'a different domain') + ' (parked / unrelated domain)'
         : errs.some(e => e.err === 'redirect') ? 'Redirect blocked for safety; open the source page directly'
-        : errs.every(e => e.err === 'timeout') ? 'Timed out' : errs.some(e => e.status) ? 'HTTP ' + errs.find(e => e.status).status
+        : status === 403 || status === 401 ? `Access refused (HTTP ${status}) - the site blocks automated visitors or visitors from your country`
+        : status === 404 || status === 410 ? `No website at this address (HTTP ${status}) - the host exists but has no homepage`
+        : status >= 500 ? `Server error (HTTP ${status}) - down or refusing visitors from your country; try again later`
+        : status ? 'HTTP ' + status
+        : noAnswer && S.dnsExists === true ? 'Domain exists but the site does not answer from your location - often a country block (many Japanese / Chinese / Korean sites accept local visitors only); try with a VPN of that country'
+        : errs.every(e => e.err === 'timeout') ? 'Timed out'
         : 'Connection failed (DNS / SSL / offline)');
       if (r.scanErrors.length) notes.push('Scan errors: ' + r.scanErrors.join('; '));
       r.notes = notes.join(' · ');
@@ -1905,6 +1938,15 @@ const CDF = (() => {
       try { await renderPass(S, opts.render, opts.signal); } catch (e) { recordScanError(S, 'Browser render', e); }
     }
     // opts.mxCheck: true, or a checker from mxChecker() so a whole run shares one cache
+    // Unreachable: ask DNS (same resolver as the email check, so only when that is on) whether the domain exists,
+    // to tell a dead domain from a site that refuses or ignores us (often: blocks visitors from other countries)
+    if (opts.mxCheck && !S.host && !S.blocked && !(opts.signal && opts.signal.aborted)) {
+      const mx = opts.mxCheck.check ? opts.mxCheck : sharedMx || (sharedMx = mxChecker());
+      if (mx.exists) {
+        const bare = String(S.domain).replace(/^www\./i, '');
+        try { S.dnsExists = await mx.exists(S.domain) || (bare !== S.domain ? await mx.exists(bare) : false); } catch (e) {}
+      }
+    }
     if (opts.mxCheck && S.emails.size && !(opts.signal && opts.signal.aborted)) {
       const mx = opts.mxCheck.check ? opts.mxCheck : sharedMx || (sharedMx = mxChecker());
       try { await mxPass(S, mx, opts.signal); } catch (e) { recordScanError(S, 'MX check', e); }
@@ -2045,5 +2087,5 @@ const CDF = (() => {
     return { html: document.documentElement.outerHTML + '<div>' + extra.join('') + '</div>', url: location.href };
   }
 
-  return { scan, extractPage, isBlocked, score, MODES, WORKERS, SOC_KEYS, hasContacts, hasLinks, statusOf, chromeRenderer, mxChecker, setFetch, version: '3.8.8' };
+  return { scan, extractPage, isBlocked, score, MODES, WORKERS, SOC_KEYS, hasContacts, hasLinks, statusOf, chromeRenderer, mxChecker, setFetch, version: '3.8.9' };
 })();

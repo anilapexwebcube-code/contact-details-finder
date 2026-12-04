@@ -483,8 +483,14 @@ function emailChips(td, r) {
     item.appendChild(label);
     td.appendChild(item);
   };
-  (r.emails || []).forEach(email => add(email, false));
-  (r.emailsLow || []).forEach(email => add(email, true));
+  // Order: Best email, then keyword emails matched in the page URL (dark green), then in the page title/content
+  // (light green), then the rest; low-confidence ones after main ones within each group. Stable within a group.
+  const group = email => email === r.bestEmail ? 0
+    : { url: 1, content: 2 }[keywordEmailMatchType(r, email)] || 3;
+  (r.emails || []).map(email => [email, false]).concat((r.emailsLow || []).map(email => [email, true]))
+    .map((x, i) => [x, group(x[0]) * 2 + (x[1] ? 1 : 0), i])
+    .sort((a, b) => a[1] - b[1] || a[2] - b[2])
+    .forEach(([[email, low]]) => add(email, low));
   const addEmail = document.createElement('button');
   addEmail.type = 'button';
   addEmail.className = 'email-edit-btn add-email-btn';
@@ -596,7 +602,19 @@ function attachEmailInfo(tr, r) {
     const urls = evidenceUrls.length ? evidenceUrls : (S['email|' + v] || []);
     const prio = prioOf(r, v);
     const note = urls.length ? '' : 'No source page URL available.';
-    b.dataset.src = JSON.stringify({ label: 'Email', value: v, urls, cp: r.contactPage || '', note, copy: false, prio, evidence });
+    // The guest-post keyword(s) this email was picked for, and where each matched (page URL / title / content / link text)
+    const seenKw = new Set(), keywords = [];
+    ((r.keywordEmailEvidence && r.keywordEmailEvidence[v]) || []).forEach(page => {
+      const matches = (page.matches || []).length ? page.matches
+        : (page.keywords || []).map(keyword => ({ keyword, matchedIn: '', sourceUrl: page.url }));
+      matches.forEach(m => {
+        const key = m.keyword + '|' + m.matchedIn;
+        if (!m.keyword || seenKw.has(key)) return;
+        seenKw.add(key);
+        keywords.push({ keyword: m.keyword, where: m.matchedIn || '', url: m.sourceUrl || page.url || '' });
+      });
+    });
+    b.dataset.src = JSON.stringify({ label: 'Email', value: v, urls, cp: r.contactPage || '', note, copy: false, prio, evidence, keywords });
     b.setAttribute('aria-label', 'Why this email? Show details for ' + v);
   });
 }
@@ -635,6 +653,22 @@ const srcPop = (() => {
       d.prio.pro.filter(x => d.label !== 'Email' || !/^Found on \d+ pages$/.test(x))
         .forEach(x => add('sp-why sp-pro', '✓ ' + x));
       d.prio.con.forEach(x => add('sp-why sp-con', '✗ ' + x));
+    }
+    if (Array.isArray(d.keywords) && d.keywords.length) {
+      add('sp-title', d.keywords.length > 1 ? `Picked for keywords (${d.keywords.length})` : 'Picked for keyword');
+      d.keywords.forEach(k => {
+        const row = add('sp-kw', '');
+        const kw = document.createElement('span');
+        kw.className = 'sp-kw-word' + (k.where === 'page URL' ? ' sp-kw-url' : /page (title|content)/.test(k.where) ? ' sp-kw-content' : '');
+        kw.textContent = '“' + k.keyword + '”';
+        row.appendChild(kw);
+        if (k.where) {
+          const w = document.createElement('span');
+          w.className = 'sp-kw-where';
+          w.textContent = ' in ' + k.where + (k.url ? ' · ' + short(k.url) : '');
+          row.appendChild(w);
+        }
+      });
     }
     const hasEvidence = Array.isArray(d.evidence) && d.evidence.length > 0;
     const isEmailSource = d.label === 'Email';

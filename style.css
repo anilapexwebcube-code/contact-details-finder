@@ -2462,6 +2462,33 @@ html[data-theme="light"] .form-likely {
   color: var(--text-secondary);
 }
 
+/* "Picked for keyword": the guest-post keyword behind a green email chip, coloured like the chip */
+#src-pop .sp-kw {
+  margin-top: 3px;
+  line-height: 1.45;
+}
+
+#src-pop .sp-kw-word {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: 6px;
+  font-weight: 700;
+  border: 1px solid #4ade80;
+  background: #dcfce7;
+  color: #14532d;
+}
+
+#src-pop .sp-kw-word.sp-kw-url {
+  border-color: #16a34a;
+  background: #064e3b;
+  color: #d1fae5;
+}
+
+#src-pop .sp-kw-where {
+  color: var(--text-secondary);
+  word-break: break-all;
+}
+
 /* Email (?) details button: sits right after the email chip, opens the same source / priority popup */
 td:nth-child(3) .email-line {
   display: flex;
