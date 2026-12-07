@@ -207,6 +207,17 @@
       <div class="opportunity-controls">
         <label class="opportunity-query-label" for="op-queries">Google queries <span id="op-query-count">0 queries</span></label>
         <textarea id="op-queries" spellcheck="false" placeholder='"wellness" "guest post" site:.my&#10;"Guest Post" "Health" site:.at&#10;inurl:write-for-us health site:.at'></textarea>
+        <details class="opportunity-exclusions">
+          <summary>Excluded domains <span>Large platforms and brands are skipped</span></summary>
+          <div class="opportunity-exclusions-body">
+            <label for="op-excluded-domains">One domain per line. Its subdomains will also be excluded.</label>
+            <textarea id="op-excluded-domains" rows="5" spellcheck="false" aria-describedby="op-exclusions-help"></textarea>
+            <div class="opportunity-exclusions-actions">
+              <button type="button" class="mini-btn" id="op-exclusions-save">Save exclusion list</button>
+              <p id="op-exclusions-help">Edit this list to add domains or remove defaults. Changes are saved for future searches.</p>
+            </div>
+          </div>
+        </details>
         <div class="opportunity-actions">
           <button type="button" class="mini-btn" id="op-load-samples" title="Load the query examples you provided">
             <span>Load 52 suggested queries</span>

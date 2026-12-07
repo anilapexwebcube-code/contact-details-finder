@@ -2599,6 +2599,71 @@ td:nth-child(3) .email-line .chip {
   color: var(--text-dim);
 }
 
+.opportunity-exclusions {
+  margin-top: 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+}
+
+.opportunity-exclusions summary {
+  padding: 9px 12px;
+  color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.opportunity-exclusions summary span {
+  margin-left: 6px;
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 400;
+}
+
+.opportunity-exclusions-body {
+  padding: 0 12px 12px;
+}
+
+.opportunity-exclusions-body label {
+  display: block;
+  margin-bottom: 7px;
+  color: var(--text-secondary);
+  font-size: 11px;
+}
+
+#op-excluded-domains {
+  display: block;
+  width: 100%;
+  min-height: 100px;
+  resize: vertical;
+  padding: 9px 11px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  outline: none;
+  background: var(--surface-input);
+  color: var(--text-primary);
+  font: 11.5px/1.55 var(--font-mono);
+}
+
+#op-excluded-domains:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.18);
+}
+
+.opportunity-exclusions-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.opportunity-exclusions-actions p {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+
 .opportunity-actions {
   display: flex;
   align-items: center;

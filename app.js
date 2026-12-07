@@ -17,6 +17,15 @@ const MAX_QUERY_RETRIES = 2;                 // extra attempts for a query that 
 const GOOGLE_PAGE_PAUSE_MS = [2000, 4500];   // pause between result pages (randomised: fewer captchas than a fixed 0.9 s)
 const GOOGLE_QUERY_PAUSE_MS = [4000, 8000];  // pause between queries
 const GOOGLE_RETRY_PAUSE_MS = [5000, 9000];
+const OPPORTUNITY_EXCLUSIONS_KEY = 'cdf_opportunity_excluded_domains_v1';
+const DEFAULT_OPPORTUNITY_EXCLUDED_DOMAINS = [
+  'google.com', 'googleusercontent.com', 'youtube.com', 'youtu.be', 'facebook.com', 'instagram.com',
+  'linkedin.com', 'pinterest.com', 'tiktok.com', 'twitter.com', 'x.com', 'reddit.com',
+  'freelancer.com', 'medium.com', 'peopleperhour.com', 'amazon.com', 'amazon.ca', 'amazon.co.uk',
+  'amazon.de', 'amazon.fr', 'amazon.it', 'amazon.es', 'amazon.co.jp', 'amazon.com.au', 'amazon.in',
+  'amazon.com.br', 'amazon.com.mx', 'amazon.nl', 'amazon.sg', 'amazon.ae', 'amazon.sa', 'amazon.se',
+  'amazon.pl', 'amazon.com.tr', 'flipkart.com', 'upwork.com', 'fiverr.com', 'quora.com'
+];
 const jitter = range => range[0] + Math.random() * (range[1] - range[0]);
 
 function selectTool(tool) {
@@ -90,10 +99,64 @@ const CUSTOMIZATION_DEFAULTS = {
   'column-notes': true
 };
 let customization = loadCustomization();
+let opportunityExcludedDomains = loadOpportunityExcludedDomains();
 const blank = (d, status) => ({
   domain: d, status, emails: [], emailsLow: [], phones: [], phonesLow: [], whatsapp: [], contactPage: '', formStatus: '', formUrl: '', formNote: '', address: '', notes: '', pages: 0,
   facebook: '', instagram: '', linkedin: '', twitter: '', youtube: '', tiktok: '', telegram: '', pinterest: '', threads: ''
 });
+
+function normalizeExcludedDomain(value) {
+  const input = String(value).trim();
+  if (!input) return '';
+  let url;
+  try { url = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(input) ? input : 'https://' + input); }
+  catch (error) { throw new Error(`Invalid domain: ${input}`); }
+  const hostname = url.hostname.toLowerCase().replace(/^www\./, '').replace(/\.$/, '');
+  if (url.username || url.password || url.port || hostname.length > 253 ||
+    !hostname.includes('.') || hostname.split('.').some(label => !/^[a-z0-9](?:[a-z0-9-]*[a-z0-9])?$/i.test(label))) {
+    throw new Error(`Invalid domain: ${input}`);
+  }
+  return hostname;
+}
+
+function loadOpportunityExcludedDomains() {
+  let saved;
+  try { saved = localStorage.getItem(OPPORTUNITY_EXCLUSIONS_KEY); }
+  catch (error) {
+    setTimeout(() => toast('Could not access saved domain exclusions: ' + error.message, true), 0);
+    return DEFAULT_OPPORTUNITY_EXCLUDED_DOMAINS.slice();
+  }
+  if (!saved) return DEFAULT_OPPORTUNITY_EXCLUDED_DOMAINS.slice();
+  try {
+    const parsed = JSON.parse(saved);
+    if (!Array.isArray(parsed) || parsed.some(domain => typeof domain !== 'string')) {
+      throw new Error('Invalid saved domain-exclusion list');
+    }
+    return [...new Set(parsed.map(normalizeExcludedDomain).filter(Boolean))];
+  } catch (error) {
+    setTimeout(() => toast('Saved domain exclusions could not be read: ' + error.message, true), 0);
+    return DEFAULT_OPPORTUNITY_EXCLUDED_DOMAINS.slice();
+  }
+}
+
+function saveOpportunityExcludedDomains() {
+  let next;
+  try {
+    next = [...new Set($('op-excluded-domains').value.split(/\r?\n/).map(normalizeExcludedDomain).filter(Boolean))];
+  } catch (error) {
+    toast(error.message, true);
+    return false;
+  }
+  try { localStorage.setItem(OPPORTUNITY_EXCLUSIONS_KEY, JSON.stringify(next)); }
+  catch (error) {
+    toast('Could not save domain exclusions: ' + error.message, true);
+    return false;
+  }
+  opportunityExcludedDomains = next;
+  $('op-excluded-domains').value = next.join('\n');
+  toast(`Saved ${next.length} excluded ${next.length === 1 ? 'domain' : 'domains'}`);
+  return true;
+}
 
 function loadResultEdits() {
   let saved;
@@ -1699,6 +1762,8 @@ function setOpportunityRunning(on) {
   $('op-queries').disabled = on || domainRunning;
   $('op-max-sites').disabled = on || domainRunning;
   $('op-serp-pages').disabled = on || domainRunning;
+  $('op-excluded-domains').disabled = on || domainRunning;
+  $('op-exclusions-save').disabled = on || domainRunning;
   $('op-load-samples').disabled = on || domainRunning;
   $('contact-keywords').disabled = on || domainRunning;
   updateOpportunityActions();
@@ -1741,7 +1806,8 @@ function waitForTabComplete(tabId, timeout, signal) {
 }
 
 // Injected into the Google results tab; intentionally reads only organic result links.
-async function scrapeGoogleResults() {
+async function scrapeGoogleResults(excludedDomains) {
+  if (!Array.isArray(excludedDomains)) throw new Error('Domain exclusions could not be loaded.');
   const wait = ms => new Promise(resolve => setTimeout(resolve, ms));
   const body = () => (document.body && document.body.innerText || '').slice(0, 12000);
   const isBlocked = () => {
@@ -1757,8 +1823,7 @@ async function scrapeGoogleResults() {
 
   const results = [], seen = new Set();
   let organicCount = 0;
-  const excluded = ['google.com', 'googleusercontent.com', 'youtube.com', 'youtu.be', 'facebook.com', 'instagram.com',
-    'linkedin.com', 'pinterest.com', 'tiktok.com', 'twitter.com', 'x.com', 'reddit.com'];
+  const excluded = excludedDomains;
   const isPublicHost = host => host.includes('.') && !host.includes(':') &&
     !/^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) &&
     !/(^|\.)((localhost|local|internal|test|invalid|example|onion))$/i.test(host);
@@ -1773,7 +1838,7 @@ async function scrapeGoogleResults() {
       try { if (target) u = new URL(target); } catch (e) { continue; }
     }
     if (!/^https?:$/.test(u.protocol)) continue;
-    const host = u.hostname.toLowerCase().replace(/^www\./, '');
+    const host = u.hostname.toLowerCase().replace(/^www\./, '').replace(/\.$/, '');
     u.hash = '';
     if (!isPublicHost(host) || u.username || u.password || /^google\.[a-z.]+$/i.test(host) ||
       excluded.some(d => host === d || host.endsWith('.' + d)) || seen.has(u.href)) continue;
@@ -1824,8 +1889,8 @@ async function waitForGoogleVerification(tabId, signal) {
   throw error;
 }
 
-async function readGoogleResults(tabId, signal, onVerification) {
-  let [injected] = await chrome.scripting.executeScript({ target: { tabId }, func: scrapeGoogleResults });
+async function readGoogleResults(tabId, signal, onVerification, excludedDomains) {
+  let [injected] = await chrome.scripting.executeScript({ target: { tabId }, func: scrapeGoogleResults, args: [excludedDomains] });
   let page = injected && injected.result;
   if (!page) throw new Error('Could not read the Google search page.');
   while (page.blocked) {
@@ -1837,7 +1902,7 @@ async function readGoogleResults(tabId, signal, onVerification) {
     await waitForGoogleVerification(tabId, signal);
     for (let attempt = 0; ; attempt++) {
       try {
-        [injected] = await chrome.scripting.executeScript({ target: { tabId }, func: scrapeGoogleResults });
+        [injected] = await chrome.scripting.executeScript({ target: { tabId }, func: scrapeGoogleResults, args: [excludedDomains] });
         break;
       } catch (e) {
         if (attempt >= 3) throw e;
@@ -1850,7 +1915,7 @@ async function readGoogleResults(tabId, signal, onVerification) {
   return page;
 }
 
-async function searchGoogle(query, signal, pagesPerQuery, onPage, onResults, onVerification) {
+async function searchGoogle(query, signal, pagesPerQuery, excludedDomains, onPage, onResults, onVerification) {
   if (typeof chrome === 'undefined' || !chrome.tabs || !chrome.scripting) {
     throw new Error('Google search needs the extension to run in Chrome.');
   }
@@ -1885,7 +1950,7 @@ async function searchGoogle(query, signal, pagesPerQuery, onPage, onResults, onV
       const page = await readGoogleResults(tabId, signal, () => {
         keepTab = true;
         onVerification(pageIndex + 1);
-      });
+      }, excludedDomains);
       keepTab = false;
       const shouldContinue = onResults(Array.isArray(page.results) ? page.results : [], page.organicCount);
       if (!shouldContinue || pageIndex + 1 >= pagesPerQuery) break;
@@ -1917,13 +1982,14 @@ function pauseDiscovery(ms, signal) {
   });
 }
 
-function addOpportunityCandidate(found, query, maxSites) {
+function addOpportunityCandidate(found, query, maxSites, excludedDomains) {
   let u;
   try { u = new URL(found.url); } catch (e) { return null; }
   if (!isHttp(u.href) || u.username || u.password) return null;
-  const host = u.hostname.toLowerCase(), hostname = host.replace(/^www\./, ''); // host keeps www. for display / Finder
+  const host = u.hostname.toLowerCase().replace(/\.$/, ''), hostname = host.replace(/^www\./, ''); // host keeps www. for display / Finder
   if (!hostname.includes('.') || hostname.includes(':') || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(hostname) ||
     /(^|\.)((localhost|local|localdomain|internal|intranet|private|test|invalid|example|onion|home|lan|corp|arpa))$/i.test(hostname)) return null;
+  if (excludedDomains.some(domain => hostname === domain || hostname.endsWith('.' + domain))) return null;
   const existing = opportunityRecords.find(x => x.domain === hostname);
   if (existing) {
     if (!existing.queries.includes(query)) existing.queries.push(query);
@@ -2049,6 +2115,7 @@ async function discoverOpportunities() {
   }
 
   opportunityRecords = [];
+  const excludedDomains = opportunityExcludedDomains.slice();
   $('op-rows').textContent = '';
   $('op-empty').hidden = false;
   setOpportunityProgress(0);
@@ -2073,7 +2140,7 @@ async function discoverOpportunities() {
             setOpportunityStatus(`Query ${i + 1}/${queries.length} hit a temporary problem (${queryError.message}). Retrying (${attempt}/${MAX_QUERY_RETRIES})…`);
             await pauseDiscovery(jitter(GOOGLE_RETRY_PAUSE_MS), signal);
           }
-          await searchGoogle(query, signal, pagesPerQuery,
+          await searchGoogle(query, signal, pagesPerQuery, excludedDomains,
             pageNumber => {
               setOpportunityStatus(`Google query ${i + 1}/${queries.length} · results page ${pageNumber}/${pagesPerQuery}: ${query}`);
             },
@@ -2081,7 +2148,7 @@ async function discoverOpportunities() {
               let fresh = 0;
               found.forEach(item => {
                 if (!seenForQuery.has(item.url)) { seenForQuery.add(item.url); fresh++; }
-                addOpportunityCandidate(item, query, maxSites);
+                addOpportunityCandidate(item, query, maxSites, excludedDomains);
               });
               completedPages++;
               setOpportunityProgress(((i + completedPages / pagesPerQuery) / queries.length) * 100);
@@ -2257,6 +2324,8 @@ window.addEventListener('DOMContentLoaded', () => {
   };
   $('op-start').onclick = discoverOpportunities;
   $('op-stop').onclick = stopOpportunityDiscovery;
+  $('op-exclusions-save').onclick = saveOpportunityExcludedDomains;
+  $('op-excluded-domains').value = opportunityExcludedDomains.join('\n');
   $('op-copy').onclick = copyOpportunityDomains;
   $('op-send').onclick = sendOpportunityDomainsToFinder;
   $('op-export').onclick = exportOpportunityDomains;
