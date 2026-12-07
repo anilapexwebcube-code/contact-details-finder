@@ -118,6 +118,21 @@
             <path d="M12 3a9 9 0 1 0 9 9c0-.46-.04-.92-.1-1.36a5.389 5.389 0 0 1-4.4 2.26 5.403 5.403 0 0 1-3.14-9.8c-.44-.06-.9-.1-1.36-.1z"></path>
           </svg>
         </button>
+        <details class="tool-customize" id="domain-exclusion-settings">
+          <summary class="customize-trigger domain-exclusion-trigger" aria-label="Configure excluded domains">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"></polygon>
+            </svg>
+            <span>Excluded domains</span>
+          </summary>
+          <div class="customize-panel domain-exclusions-panel">
+            <strong>Excluded domains</strong>
+            <label for="excluded-domains" class="domain-exclusions-label">One domain per line. Matching domains and subdomains are excluded from both tools.</label>
+            <textarea id="excluded-domains" rows="6" spellcheck="false" aria-describedby="domain-exclusions-help"></textarea>
+            <button type="button" class="mini-btn" id="excluded-domains-save">Save exclusion list</button>
+            <p id="domain-exclusions-help">Applies to new Domain Finder scans and Opportunity Finder results. Existing results are unchanged. Edit the list to add or remove domains.</p>
+          </div>
+        </details>
         <details class="tool-customize" id="customize-settings">
           <summary class="customize-trigger" aria-label="Customize visible features">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -207,17 +222,6 @@
       <div class="opportunity-controls">
         <label class="opportunity-query-label" for="op-queries">Google queries <span id="op-query-count">0 queries</span></label>
         <textarea id="op-queries" spellcheck="false" placeholder='"wellness" "guest post" site:.my&#10;"Guest Post" "Health" site:.at&#10;inurl:write-for-us health site:.at'></textarea>
-        <details class="opportunity-exclusions">
-          <summary>Excluded domains <span>Large platforms and brands are skipped</span></summary>
-          <div class="opportunity-exclusions-body">
-            <label for="op-excluded-domains">One domain per line. Its subdomains will also be excluded.</label>
-            <textarea id="op-excluded-domains" rows="5" spellcheck="false" aria-describedby="op-exclusions-help"></textarea>
-            <div class="opportunity-exclusions-actions">
-              <button type="button" class="mini-btn" id="op-exclusions-save">Save exclusion list</button>
-              <p id="op-exclusions-help">Edit this list to add domains or remove defaults. Changes are saved for future searches.</p>
-            </div>
-          </div>
-        </details>
         <div class="opportunity-actions">
           <button type="button" class="mini-btn" id="op-load-samples" title="Load the query examples you provided">
             <span>Load 52 suggested queries</span>

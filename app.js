@@ -139,10 +139,10 @@ function loadOpportunityExcludedDomains() {
   }
 }
 
-function saveOpportunityExcludedDomains() {
+function saveExcludedDomains() {
   let next;
   try {
-    next = [...new Set($('op-excluded-domains').value.split(/\r?\n/).map(normalizeExcludedDomain).filter(Boolean))];
+    next = [...new Set($('excluded-domains').value.split(/\r?\n/).map(normalizeExcludedDomain).filter(Boolean))];
   } catch (error) {
     toast(error.message, true);
     return false;
@@ -153,9 +153,15 @@ function saveOpportunityExcludedDomains() {
     return false;
   }
   opportunityExcludedDomains = next;
-  $('op-excluded-domains').value = next.join('\n');
+  $('excluded-domains').value = next.join('\n');
+  $('domains').oninput();
   toast(`Saved ${next.length} excluded ${next.length === 1 ? 'domain' : 'domains'}`);
   return true;
+}
+
+function isDomainExcluded(domain, exclusions = opportunityExcludedDomains) {
+  const hostname = norm(domain);
+  return exclusions.some(excluded => hostname === excluded || hostname.endsWith('.' + excluded));
 }
 
 function loadResultEdits() {
@@ -942,6 +948,8 @@ function updateExportButtons() {
 function setRunning(on) {
   domainRunning = on;
   $('start').disabled = on || opportunityRunning;
+  $('excluded-domains').disabled = on || opportunityRunning;
+  $('excluded-domains-save').disabled = on || opportunityRunning;
   $('stop').disabled = !on;
   $('mx-toggle').disabled = on || opportunityRunning; // read once when a run starts
   updateExportButtons();
@@ -1038,12 +1046,19 @@ const setStatus = (tr, s) => { pill(tr.cells[1], s); tr.dataset.s = s; };
 
 async function run() {
   if (opportunityRunning) return;
-  const list = parseList();
-  if (!list.length) {
+  const inputDomains = parseList();
+  if (!inputDomains.length) {
     toast('No valid domains found in input', true);
     $('domains').focus();
     return;
   }
+  const list = inputDomains.filter(domain => !isDomainExcluded(domain));
+  const skipped = inputDomains.length - list.length;
+  if (!list.length) {
+    toast(`All ${inputDomains.length} domains are excluded. Edit the exclusion list to include them.`, true);
+    return;
+  }
+  if (skipped) toast(`Skipped ${skipped} excluded ${skipped === 1 ? 'domain' : 'domains'}; scanning ${list.length} remaining`);
   const pageKeywords = parseContactKeywords();
   if (pageKeywords.length > 100 || pageKeywords.some(keyword => keyword.length > 200)) {
     toast('Use at most 100 keywords, each no longer than 200 characters', true);
@@ -1504,7 +1519,7 @@ function initResultEditing() {
 }
 
 function setupPopoverDismissal() {
-  const menus = document.querySelectorAll('#customize-settings, #data-filter-menu, #export-column-menu');
+  const menus = document.querySelectorAll('#customize-settings, #domain-exclusion-settings, #data-filter-menu, #export-column-menu');
   document.addEventListener('click', event => {
     menus.forEach(menu => {
       if (menu.open && !menu.contains(event.target)) menu.open = false;
@@ -1762,8 +1777,8 @@ function setOpportunityRunning(on) {
   $('op-queries').disabled = on || domainRunning;
   $('op-max-sites').disabled = on || domainRunning;
   $('op-serp-pages').disabled = on || domainRunning;
-  $('op-excluded-domains').disabled = on || domainRunning;
-  $('op-exclusions-save').disabled = on || domainRunning;
+  $('excluded-domains').disabled = on || domainRunning;
+  $('excluded-domains-save').disabled = on || domainRunning;
   $('op-load-samples').disabled = on || domainRunning;
   $('contact-keywords').disabled = on || domainRunning;
   updateOpportunityActions();
@@ -1989,7 +2004,7 @@ function addOpportunityCandidate(found, query, maxSites, excludedDomains) {
   const host = u.hostname.toLowerCase().replace(/\.$/, ''), hostname = host.replace(/^www\./, ''); // host keeps www. for display / Finder
   if (!hostname.includes('.') || hostname.includes(':') || /^\d{1,3}(?:\.\d{1,3}){3}$/.test(hostname) ||
     /(^|\.)((localhost|local|localdomain|internal|intranet|private|test|invalid|example|onion|home|lan|corp|arpa))$/i.test(hostname)) return null;
-  if (excludedDomains.some(domain => hostname === domain || hostname.endsWith('.' + domain))) return null;
+  if (isDomainExcluded(hostname, excludedDomains)) return null;
   const existing = opportunityRecords.find(x => x.domain === hostname);
   if (existing) {
     if (!existing.queries.includes(query)) existing.queries.push(query);
@@ -2324,8 +2339,8 @@ window.addEventListener('DOMContentLoaded', () => {
   };
   $('op-start').onclick = discoverOpportunities;
   $('op-stop').onclick = stopOpportunityDiscovery;
-  $('op-exclusions-save').onclick = saveOpportunityExcludedDomains;
-  $('op-excluded-domains').value = opportunityExcludedDomains.join('\n');
+  $('excluded-domains-save').onclick = saveExcludedDomains;
+  $('excluded-domains').value = opportunityExcludedDomains.join('\n');
   $('op-copy').onclick = copyOpportunityDomains;
   $('op-send').onclick = sendOpportunityDomainsToFinder;
   $('op-export').onclick = exportOpportunityDomains;
@@ -2379,8 +2394,12 @@ window.addEventListener('DOMContentLoaded', () => {
   };
 
   $('domains').oninput = () => {
-    const n = parseList().length;
-    $('count').textContent = n ? `${n} valid ${n === 1 ? 'domain' : 'domains'}` : 'One domain per line';
+    const list = parseList();
+    const n = list.length;
+    const excluded = list.filter(domain => isDomainExcluded(domain)).length;
+    $('count').textContent = n
+      ? `${n} valid ${n === 1 ? 'domain' : 'domains'}${excluded ? ` · ${excluded} excluded` : ''}`
+      : 'One domain per line';
   };
 
   $('file').onchange = async e => {

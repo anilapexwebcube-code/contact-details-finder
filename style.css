@@ -2599,42 +2599,23 @@ td:nth-child(3) .email-line .chip {
   color: var(--text-dim);
 }
 
-.opportunity-exclusions {
-  margin-top: 12px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
+.domain-exclusions-panel {
+  width: min(360px, calc(100vw - 28px));
 }
 
-.opportunity-exclusions summary {
-  padding: 9px 12px;
-  color: var(--text-secondary);
-  font-size: 11.5px;
-  font-weight: 700;
-  cursor: pointer;
-}
-
-.opportunity-exclusions summary span {
-  margin-left: 6px;
-  color: var(--text-muted);
-  font-size: 11px;
-  font-weight: 400;
-}
-
-.opportunity-exclusions-body {
-  padding: 0 12px 12px;
-}
-
-.opportunity-exclusions-body label {
+.domain-exclusions-panel .domain-exclusions-label {
   display: block;
-  margin-bottom: 7px;
+  margin: 0 0 8px;
+  padding: 0;
   color: var(--text-secondary);
-  font-size: 11px;
+  cursor: default;
 }
 
-#op-excluded-domains {
+#excluded-domains {
+  box-sizing: border-box;
   display: block;
   width: 100%;
-  min-height: 100px;
+  min-height: 130px;
   resize: vertical;
   padding: 9px 11px;
   border: 1px solid var(--border-subtle);
@@ -2645,23 +2626,21 @@ td:nth-child(3) .email-line .chip {
   font: 11.5px/1.55 var(--font-mono);
 }
 
-#op-excluded-domains:focus {
+#excluded-domains:focus {
   border-color: var(--accent);
   box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.18);
 }
 
-.opportunity-exclusions-actions {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
+#excluded-domains-save {
+  width: 100%;
+  justify-content: center;
   margin-top: 8px;
 }
 
-.opportunity-exclusions-actions p {
-  margin: 0;
-  color: var(--text-muted);
-  font-size: 11px;
+#excluded-domains:disabled,
+#excluded-domains-save:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
 }
 
 .opportunity-actions {
@@ -2882,6 +2861,19 @@ td:nth-child(3) .email-line .chip {
 }
 
 @media (max-width: 640px) {
+  .header-controls {
+    width: 100%;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    gap: 8px;
+  }
+
+  .domain-exclusions-panel {
+    left: 0;
+    right: auto;
+    width: min(360px, calc(100vw - 56px));
+  }
+
   .tool-selector {
     grid-template-columns: 1fr;
     gap: 8px;
@@ -3217,6 +3209,10 @@ td:nth-child(3) .email-line .chip {
   .data-filter-panel {
     left: auto;
     right: 0;
+  }
+
+  .header-controls .domain-exclusion-trigger span {
+    display: inline;
   }
 
   .customize-trigger span {

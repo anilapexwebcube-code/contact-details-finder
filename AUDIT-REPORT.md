@@ -330,7 +330,7 @@ Result on sspd.no: `b.e.dahl@odont.uio.no` (Secretary, also on the Contact page 
 - **Single-page extract** (`extractPage`) now treats the page it reads as the home page, so an outside address on that page is not dropped as "unrelated".
 - **Checks:** 16/16 JS patterns + 3 negatives; mock sites (runtime link -> render -> `info@` found; Fast-mode note; brand Gmail on a deep page kept; owner-context Gmail kept; deep news-post Gmail skipped); live: www.medchem.be -> `info@ldorganisation.com`, www.lagrangebalneo.be -> `lagrangebalneo@gmail.com`; sspd.no, trky.jp, kunnskapensfremtid.no, lifehack.org, problogger.com, minimalistbaker.com, addictivetips.com, www.legeforeningen.no and 30 Japanese domains unchanged against v3.8.9.
 
-### R3. Opportunity finder domain exclusions
+### R3. Domain exclusions
 
 - Google result collection excludes large platforms and marketplaces (including Freelancer, Medium, PeoplePerHour, Amazon, Flipkart, Upwork, and Fiverr) by domain and subdomain, so matching keywords do not surface these sites.
-- The editable, saved exclusion list is available under **Excluded domains** in the opportunity finder. Users can add entries or remove defaults; changes apply to future searches.
+- The editable, saved exclusion list is available from the **Excluded domains** control in the header and applies to Opportunity Finder results and newly started Domain Finder scans. Excluded manually supplied domains are skipped with a status notification; existing results remain unchanged.
