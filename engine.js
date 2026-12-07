@@ -308,8 +308,7 @@ const CDF = (() => {
   }
 
   // conf: 3 = structured (tel:, JSON-LD, microdata, data-attrs), 2 = labelled / near a phone icon, 1 = bare number in text
-  // Source tracking: remember which page each detail was found on (shown in the hover popup).
-  // It only records; it never changes what is found, kept or shown.
+  // The compact source index is capped for ranking; emailEvidence below retains every page where an email was found.
   function noteSrc(S, id) {
     if (!S.srcs || !S.curUrl) return;
     let a = S.srcs.get(id);
@@ -317,10 +316,9 @@ const CDF = (() => {
     if (a.size < 5) a.add(S.curUrl);
   }
   function noteEmailSrc(S, email) {
+    if (!S.curUrl) return;
     const id = 'email|' + email;
     noteSrc(S, id);
-    const urls = S.srcs && S.srcs.get(id);
-    if (!urls || !urls.has(S.curUrl)) return;
     let pages = S.emailEvidence.get(email);
     if (!pages) S.emailEvidence.set(email, pages = new Map());
     let kinds = pages.get(S.curUrl);
@@ -1474,6 +1472,7 @@ const CDF = (() => {
   function newState(domain, cfg, signal) {
     return {
       domain, cfg, signal, deadline: Date.now() + cfg.budgetMs,
+      inputHost: String(domain || '').trim().toLowerCase().replace(/^www\./, '').replace(/\.$/, ''),
       startUrl: '', safeRedirects: false, redirectBlocked: 0, unsafeBlocked: 0, scanErrors: [], scanErrorCount: 0,
       host: '', site: '', reg: '', brand: '', origin: '', homeKey: '',
       emails: new Map(), emailLabels: new Map(), emailEvidence: new Map(), keywordEmails: new Set(), keywordEmailMain: new Set(), keywordEmailEvidence: new Map(), currentKeywordEvidence: [], keywordPageEvidence: new Map(), pageKeywords: [], emailSource: '', phones: new Map(), wa: new Map(), soc: {}, addr: new Set(), srcs: new Map(), curUrl: '',
@@ -1626,7 +1625,7 @@ const CDF = (() => {
     S.attempts++;
     const p = await fetchPage(item.url, S.cfg.pageTimeout, S.signal, { safeRedirects: S.safeRedirects });
     if (S.log) S.log('visit', item.url, item.kind, item.score, p.ok ? 'ok ' + p.url : p.err || (p.blocked ? 'blocked' : '?'), p.status || '');
-    if (p.ok && !sameRegDomain(p.url || item.url, S.site)) {
+    if (p.ok && !sameRegDomain(p.url || item.url, S.site) && urlHost(p.url || item.url) !== S.inputHost) {
       S.foreignRedirects++;
       if (S.log) S.log('external redirect ignored', item.url, p.url);
       return;
@@ -1721,6 +1720,10 @@ const CDF = (() => {
     }
     setHost(S, home.url);
     S.homeKey = ukey(home.url); S.seen.add(S.homeKey); S.pages = 1;
+    if (S.inputHost && S.inputHost !== S.site && sameBrandDomain('https://' + S.inputHost, S.site)) {
+      // The entered host may still serve its original OpenCart contact route after the homepage moved.
+      take(S, [{ url: 'https://' + S.inputHost + '/index.php?route=information/contact', score: 10, textScore: 10 }], 'link');
+    }
     const info = extract(home.html, home.url, S, false);
     S.shell = info.textLen < 600 || info.anchors < 8 || (info.spa && info.textLen < 1500);
     take(S, info.links, 'link');
@@ -1770,7 +1773,7 @@ const CDF = (() => {
     }
     if (mode === 'auto') {
       if (em) return null;
-      const urls = [S.contact && S.contact.thin ? S.contact.url : '', ...S.missed].filter(Boolean).slice(0, 2);
+      const urls = [S.contact && S.contact.url, ...S.missed].filter(Boolean).slice(0, 2);
       return urls.length ? { urls } : null;
     }
     // deep, no email yet: the home page in the browser too (a footer / menu JavaScript puts there, links the

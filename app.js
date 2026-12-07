@@ -750,6 +750,12 @@ const srcPop = (() => {
       const row = document.createElement(isHttp(u) ? 'a' : 'div');
       row.className = 'sp-url' + (isEmailSource ? ' sp-url-email' : '');
       if (isHttp(u)) { row.href = u; row.target = '_blank'; row.rel = 'noopener noreferrer'; }
+      const keywordUrlMatch = isEmailSource && Array.isArray(d.keywords) &&
+        d.keywords.some(k => k.where === 'page URL' && typeof k.url === 'string' && same(k.url, u));
+      if (keywordUrlMatch) {
+        row.classList.add('sp-url-keyword-match');
+        row.title = 'This page URL matched a selected keyword';
+      }
       const tag = (() => {
         try {
           const url = new URL(u);

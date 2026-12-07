@@ -2311,6 +2311,27 @@ html[data-theme="light"] .form-likely {
   color: var(--accent-light);
 }
 
+#src-pop .sp-url-keyword-match {
+  background: #064e3b;
+  color: #d1fae5;
+  box-shadow: inset 3px 0 #22c55e;
+}
+
+#src-pop a.sp-url-keyword-match:hover {
+  background: #065f46;
+  color: #ecfdf5;
+}
+
+[data-theme="light"] #src-pop .sp-url-keyword-match {
+  background: #dcfce7;
+  color: #14532d;
+}
+
+[data-theme="light"] #src-pop a.sp-url-keyword-match:hover {
+  background: #bbf7d0;
+  color: #052e16;
+}
+
 #src-pop .sp-path {
   word-break: break-all;
 }
