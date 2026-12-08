@@ -1,5 +1,5 @@
 /* ==========================================================================
-   CONTACT DETAILS FINDER PRO - EXTRACTION ENGINE (v3.8.13)
+   CONTACT DETAILS FINDER PRO - EXTRACTION ENGINE (v3.8.14)
    Fetch crawler + extractors + background-tab renderer. No UI code lives here,
    so the same file runs in the extension page and in the Node benchmark (bench/).
    Needs globals: fetch, DOMParser, libphonenumber (vendor/), CDF_TLDS (tlds.js)
@@ -580,6 +580,11 @@ const CDF = (() => {
     }
     return out;
   }
+  const JS_DECODE = {
+    unescape: s => s.replace(/%u([0-9a-f]{4})|%([0-9a-f]{2})/gi, (m, u, h) => String.fromCharCode(parseInt(u || h, 16))),
+    decodeURIComponent: s => decodeURIComponent(s), decodeURI: s => decodeURI(s),
+    atob: s => (/^[A-Za-z0-9+/=\s]{4,4000}$/.test(s) && typeof atob === 'function' ? atob(s.replace(/\s+/g, '')) : null),
+  };
   function jsStrings(text) {
     const T = jsTokens(text), vars = new Map(), found = [];
     const is = (i, v) => T[i] && T[i].k === 'p' && T[i].v === v;
@@ -597,6 +602,13 @@ const CDF = (() => {
         while (T[k] && T[k].k === 'n') { s += String.fromCharCode(T[k].v); k++; if (is(k, ',')) k++; }
         if (!is(k, ')')) return null;
         v = s; j = k + 1;
+      } else if (t.k === 'i' && JS_DECODE[t.v] && is(i + 1, '(')) {
+        // unescape('%3c%61%20%68%72%65%66...') - Smarty {mailto encode="javascript"} (Open Journal Systems and
+        // other PHP sites: voices.no), decodeURIComponent(...), atob('aW5mb0BzaXRlLmNvbQ==')
+        const r = expr(i + 2, depth + 1);
+        if (!r || !is(r.end, ')')) return null;
+        try { v = JS_DECODE[t.v](r.v); } catch (e) { return null; }
+        j = r.end + 1;
       } else if (is(i, '(')) {
         const r = expr(i + 1, depth + 1);
         if (!r || !is(r.end, ')')) return null;
@@ -1323,7 +1335,7 @@ const CDF = (() => {
     // document.write(parain + '@' + marin) - www.medchem.be), arrays joined with '@', char codes, reversed
     // strings, \x40 escapes (see jsStrings). Inline scripts, javascript: links and on* handlers are read.
     // When the same code writes a mailto: link, visitors see a normal email link.
-    const JS_HINT = /@|\\x40|\\u0040|\\u\{40\}|&#0*64;|&#x40;|&commat;|fromCharCode|reverse\s*\(/i;
+    const JS_HINT = /@|\\x40|\\u0040|\\u\{40\}|&#0*64;|&#x40;|&commat;|%40|fromCharCode|reverse\s*\(|unescape\s*\(|decodeURI(?:Component)?\s*\(|atob\s*\(/i;
     const jsSources = [];
     doc.querySelectorAll('script:not([src])').forEach(sc => {
       const type = (sc.getAttribute('type') || '').toLowerCase();
@@ -2524,5 +2536,5 @@ const CDF = (() => {
     return { html: document.documentElement.outerHTML + '<div>' + extra.join('') + '</div>', url: location.href };
   }
 
-  return { scan, extractPage, isBlocked, score, MODES, WORKERS, SOC_KEYS, hasContacts, hasLinks, statusOf, chromeRenderer, mxChecker, setFetch, version: '3.8.13' };
+  return { scan, extractPage, isBlocked, score, MODES, WORKERS, SOC_KEYS, hasContacts, hasLinks, statusOf, chromeRenderer, mxChecker, setFetch, version: '3.8.14' };
 })();
