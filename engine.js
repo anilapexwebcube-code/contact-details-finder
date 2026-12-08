@@ -1,5 +1,5 @@
 /* ==========================================================================
-   CONTACT DETAILS FINDER PRO - EXTRACTION ENGINE (v3.8.15)
+   CONTACT DETAILS FINDER PRO - EXTRACTION ENGINE (v3.8.16)
    Fetch crawler + extractors + background-tab renderer. No UI code lives here,
    so the same file runs in the extension page and in the Node benchmark (bench/).
    Needs globals: fetch, DOMParser, libphonenumber (vendor/), CDF_TLDS (tlds.js)
@@ -132,9 +132,14 @@ const CDF = (() => {
     const stop = signal, sig = anyOf([timeoutSignal(timeout), stop]);
     const kind = () => (stop && stop.aborted ? 'stopped' : sig.aborted ? 'timeout' : 'network');
     let r;
+    const t0 = Date.now();
     try {
       r = await net(url, { signal: sig, credentials: 'omit', redirect: opts.safeRedirects ? 'manual' : 'follow', headers: { Accept: opts.accept || ACCEPT_HTML } });
-    } catch (e) { return { ok: false, err: kind() }; }
+    } catch (e) {
+      // a connection that hangs and then fails ("connect timeout") is a site that does not answer, not a DNS / SSL error
+      const k = kind();
+      return { ok: false, err: k === 'network' && Date.now() - t0 >= Math.min(8000, timeout * 0.6) ? 'timeout' : k };
+    }
     const drop = () => { try { r.body && r.body.cancel && r.body.cancel().catch(() => {}); } catch (e) {} };
     const status = r.status, ct = (r.headers.get('content-type') || '').toLowerCase();
     if (opts.safeRedirects && (r.type === 'opaqueredirect' || (status >= 300 && status < 400))) {
@@ -1994,7 +1999,10 @@ const CDF = (() => {
     if (S.blocked) return { home, more: true };
     if (!S.host) { // fetch never got the homepage
       const fast = S.homeErr && S.homeErr.length && !S.homeErr.every(e => e.err === 'timeout');
-      return mode === 'always' && fast ? { home, more: true } : null;
+      // "403 Access refused" to the crawler: a real browser tab (full headers, the user's IP and cookies) often
+      // gets in (journal.nsa.bg, www.globaltour.bg)
+      const refused = S.homeErr && S.homeErr.some(e => e.status === 403 || e.status === 401);
+      return (mode === 'always' && fast) || refused ? { home, more: true } : null;
     }
     if (S.shell && !(em && ph)) return { home, urls: S.missed.slice(), more: true };
     // a page has an email link that only gets its address when it runs, and the site's own address is not
@@ -2279,6 +2287,16 @@ const CDF = (() => {
   const noPlus = v => (typeof v === 'string' && v.charCodeAt(0) === 43 ? v.slice(1).trimStart() : v);
   const uniq = a => [...new Set(a)];
 
+  // "; try a VPN in Bulgaria" from the country domain (.bg); generic domains (.com, .io) give no country
+  function vpnHint(domain) {
+    const cc = String(domain || '').toLowerCase().split('.').pop();
+    let name = '';
+    if (/^[a-z]{2}$/.test(cc) && !GENERIC_CC.has(cc)) {
+      try { name = new Intl.DisplayNames(['en'], { type: 'region' }).of(cc === 'uk' ? 'GB' : cc.toUpperCase()) || ''; } catch (e) {}
+      if (name.toUpperCase() === cc.toUpperCase()) name = '';
+    }
+    return name ? '; try again with a VPN in ' + name : '; try again with a VPN';
+  }
   function finalize(S, ms, mode) {
     // A guest-post page without header / footer markup can't say where its email sits: if the same email is
     // also on 2+ other pages (not guest-post pages), it is the site's footer / sidebar address, not the
@@ -2360,8 +2378,9 @@ const CDF = (() => {
         : status === 404 || status === 410 ? `No website at this address (HTTP ${status}) - the host exists but has no homepage`
         : status >= 500 ? `Server error (HTTP ${status}) - down or refusing visitors from your country; try again later`
         : status ? 'HTTP ' + status
-        : noAnswer && S.dnsExists === true ? 'Domain exists but the site does not answer from your location - often a country block (many Japanese / Chinese / Korean sites accept local visitors only); try with a VPN of that country'
-        : errs.every(e => e.err === 'timeout') ? 'Timed out'
+        : S.dnsExists === true && errs.some(e => e.err === 'timeout') ? 'Domain exists but the site does not answer from your network (timed out) - usually the site accepts visitors from its own country only' + vpnHint(S.domain)
+        : S.dnsExists === true && noAnswer ? 'Domain exists but the connection was refused or the secure (SSL) connection failed - the site may be broken, or block your network' + vpnHint(S.domain)
+        : errs.some(e => e.err === 'timeout') ? 'Timed out - the site did not answer (down, or it blocks visitors from your country)' + vpnHint(S.domain)
         : 'Connection failed (DNS / SSL / offline)');
       if (r.scanErrors.length) notes.push('Scan errors: ' + r.scanErrors.join('; '));
       r.notes = notes.join(' · ');
@@ -2427,8 +2446,10 @@ const CDF = (() => {
     // opts.mxCheck: true, or a checker from mxChecker() so a whole run shares one cache
     // Unreachable: ask DNS (same resolver as the email check, so only when that is on) whether the domain exists,
     // to tell a dead domain from a site that refuses or ignores us (often: blocks visitors from other countries)
-    if (opts.mxCheck && !S.host && !S.blocked && !(opts.signal && opts.signal.aborted)) {
-      const mx = opts.mxCheck.check ? opts.mxCheck : sharedMx || (sharedMx = mxChecker());
+    // (always, not only with the email check on: "Connection failed" alone does not say whether the domain is dead
+    // or the site ignores visitors from the user's country - 36 .bg domains, mostly the latter)
+    if (!S.host && !S.blocked && !(opts.signal && opts.signal.aborted) && (opts.mxCheck || opts.dnsCheck !== false)) {
+      const mx = opts.mxCheck && opts.mxCheck.check ? opts.mxCheck : sharedMx || (sharedMx = mxChecker());
       if (mx.exists) {
         const bare = String(S.domain).replace(/^www\./i, '');
         try { S.dnsExists = await mx.exists(S.domain) || (bare !== S.domain ? await mx.exists(bare) : false); } catch (e) {}
@@ -2574,5 +2595,5 @@ const CDF = (() => {
     return { html: document.documentElement.outerHTML + '<div>' + extra.join('') + '</div>', url: location.href };
   }
 
-  return { scan, extractPage, isBlocked, score, MODES, WORKERS, SOC_KEYS, hasContacts, hasLinks, statusOf, chromeRenderer, mxChecker, setFetch, version: '3.8.15' };
+  return { scan, extractPage, isBlocked, score, MODES, WORKERS, SOC_KEYS, hasContacts, hasLinks, statusOf, chromeRenderer, mxChecker, setFetch, version: '3.8.16' };
 })();

@@ -395,3 +395,26 @@ Asked whether a voices.no-type miss can come back, 14 common hiding methods were
 - Still not readable without a browser: an email shown only as an image, and heavy self-decoding scripts (Hivelogic Enkoder-type `eval` loops) - Smart / Deep's browser render can catch the latter when the page shows an email link filled in by script. A site with only a contact form has no email to find.
 - Checks: 12/12 hiding methods; 7 negative cases (hidden email shown on click, plain `data-email`, `@handle` data attributes, long hidden block, a script with `+ 13` and a real email, hidden dot in text) unchanged; JS email tests 20/20 + 3 negatives; mocks unchanged.
 - Regression, 45 domains (v3.8.11 then v3.8.15): voices.no fixed (U); otherwise only run-to-run variance: legeforeningen.no board addresses and techdogs.com's `amisha.dash@` (an author address on two articles; v3.8.11 finds it too when the scan reaches those articles) depend on which pages are read; sfrrj.umin.jp times out on and off.
+
+## W. v3.8.16 why a domain is Unreachable (36 .bg domains)
+
+A list of 36 Bulgarian (.bg) domains came back Unreachable. Checked one by one (DNS, http, https, and from a server outside the user's network):
+
+| Reason | Domains |
+|---|---|
+| Site exists and works, but does not answer from the user's network (connection hangs; opens fine from a US server) - a country / network block | 17: *.start.bg (8), *.blog.bg (2), annual / periodicals.uni-sofia.bg, newserver.stil.bas.bg, www.bulstrad.bg, ejournal.vfu.bg, forum.investor.bg |
+| Bot protection (security check page) | 8: www.mvr.bg, www.bta.bg, departments.unwe.bg, www.enbook.bg, meik98.bg, www.economic.bg, pcbuild.bg, www.libristo.bg |
+| HTTP 403 refused | 2: www.globaltour.bg, journal.nsa.bg (answered normally at first, then refused after repeated test requests) |
+| Domain does not exist | 2: bookvilla.bg, medii.parliament.bg |
+| Broken site | 5: www.mrrb.bg, ipa-bgrs / ipa-bgtr.mrrb.bg (the ministry's own DNS servers do not answer), condex.bg (redirects to the placeholder `yourdomain.com`), ajaxsearch.partners.agoda.bg (invalid SSL certificate) |
+| No homepage (HTTP 404) | www.heidenhain.bg |
+| Reachable | epluse.ceec.bg -> Found `epluse@ceec.bg` (temporary failure in the user's run) |
+
+The tool cannot reach a site that ignores the user's network; a VPN in the site's country can. What changed so the result says so:
+
+- **The DNS check runs for every Unreachable domain**, not only with the email (MX) check on, so "does not exist" and "exists but does not answer" are told apart.
+- **A hanging connection counts as "no answer"**, also when the browser reports it as a connection error after waiting (8+ s), instead of the vague "Connection failed (DNS / SSL / offline)".
+- **Clear reasons with the country:** "Domain exists but the site does not answer from your network (timed out) - usually the site accepts visitors from its own country only; try again with a VPN in Bulgaria" (country from the domain ending: .bg Bulgaria, .jp Japan, .de Germany...; none for .com / .io-type endings); "Domain exists but the connection was refused or the secure (SSL) connection failed ..."; "Domain does not exist (no DNS record)".
+- **HTTP 403 homepages are opened once in a browser tab in Smart mode** (Deep already did for fast failures); a real browser with the user's headers often gets in.
+- Checks: the 36 domains give the reasons above; JS email tests, hiding-method negatives and mocks unchanged.
+- Regression, 45 domains (v3.8.11 then v3.8.16): voices.no fixed (U); problogger.com, legeforeningen.no and techdogs.com differ as in earlier runs (which article / board pages are read); all others identical.
