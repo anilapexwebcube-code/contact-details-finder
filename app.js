@@ -660,6 +660,44 @@ function markEmailPriority(td, r) {
   });
 }
 const chipNote = c => { const t = c.getAttribute('title') || ''; return /^Click to copy/i.test(t) ? '' : t.replace(/\s*·\s*click to copy:.*$/i, ''); };
+// The keyword(s) behind a green email, the way the chip colour says it:
+// - dark green (a source page's URL has the keyword): no keyword list - the keyword is shown on that source
+//   page row instead (urlKeywords);
+// - light green (keyword in a source page's title / content): at most 2 keywords - one row per keyword, the
+//   most telling first: in the page title before the content, a full phrase ("write for us") before a lone word
+//   ("contribute"), the user's keyword order last;
+// - not green: nothing.
+const MAX_POPUP_KEYWORDS = 2;
+function emailKeywordInfo(r, email, sourceUrls) {
+  const sources = new Set((sourceUrls || []).map(u => String(u).replace(/\/$/, '')));
+  const onSource = u => sources.has(String(u || '').replace(/\/$/, ''));
+  const matches = [];
+  ((r.keywordEmailEvidence && r.keywordEmailEvidence[email]) || []).forEach(page => {
+    (page.matches || []).forEach(m => {
+      if (m.keyword && m.sourceUrl === page.url && onSource(page.url)) matches.push({ keyword: m.keyword, where: m.matchedIn || '', url: page.url });
+    });
+  });
+  const urlKeywords = matches.filter(m => m.where === 'page URL');
+  const type = keywordEmailMatchType(r, email);
+  if (type !== 'content') return { keywords: [], urlKeywords: type === 'url' ? urlKeywords : [] };
+  const order = (cur && Array.isArray(cur.pageKeywords) ? cur.pageKeywords : DEFAULT_CONTACT_KEYWORDS).map(k => String(k).toLowerCase());
+  const rank = m => (m.where === 'page title' ? 0 : 10) + (/\s/.test(m.keyword.trim()) ? 0 : 5) +
+    Math.min(4, (order.indexOf(m.keyword.toLowerCase()) + 1 || 40) / 10);
+  const seen = new Set(), keywords = [];
+  matches.filter(m => /^page (title|content)$/.test(m.where)).sort((a, b) => rank(a) - rank(b)).forEach(m => {
+    const k = m.keyword.toLowerCase();
+    if (seen.has(k) || keywords.length >= MAX_POPUP_KEYWORDS) return;
+    seen.add(k); keywords.push(m);
+  });
+  return { keywords, urlKeywords: [] };
+}
+// Source pages: Home, the contact page, the keyword pages, then the rest
+function orderEmailSources(urls, urlKeywords, contactPage) {
+  const strip = u => String(u || '').replace(/\/$/, '');
+  const kw = new Set((urlKeywords || []).map(k => strip(k.url)));
+  const w = u => { try { const p = new URL(u).pathname; if (p === '/') return 0; } catch (e) {} return strip(u) === strip(contactPage) ? 1 : kw.has(strip(u)) ? 2 : 3; };
+  return urls.map((u, i) => [u, i]).sort((a, b) => w(a[0]) - w(b[0]) || a[1] - b[1]).map(x => x[0]);
+}
 // Emails: the details popup opens from the small (?) button next to the email, so the email itself stays a plain click-to-copy chip
 function attachEmailInfo(tr, r) {
   const S = r.sources || {};
@@ -671,19 +709,8 @@ function attachEmailInfo(tr, r) {
     const urls = evidenceUrls.length ? evidenceUrls : (S['email|' + v] || []);
     const prio = prioOf(r, v);
     const note = urls.length ? '' : 'No source page URL available.';
-    // The guest-post keyword(s) this email was picked for, and where each matched (page URL / title / content / link text)
-    const seenKw = new Set(), keywords = [];
-    ((r.keywordEmailEvidence && r.keywordEmailEvidence[v]) || []).forEach(page => {
-      const matches = (page.matches || []).length ? page.matches
-        : (page.keywords || []).map(keyword => ({ keyword, matchedIn: '', sourceUrl: page.url }));
-      matches.forEach(m => {
-        const key = m.keyword + '|' + m.matchedIn;
-        if (!m.keyword || seenKw.has(key)) return;
-        seenKw.add(key);
-        keywords.push({ keyword: m.keyword, where: m.matchedIn || '', url: m.sourceUrl || page.url || '' });
-      });
-    });
-    b.dataset.src = JSON.stringify({ label: 'Email', value: v, urls, cp: r.contactPage || '', note, copy: false, prio, evidence, keywords });
+    const { keywords, urlKeywords } = emailKeywordInfo(r, v, urls);
+    b.dataset.src = JSON.stringify({ label: 'Email', value: v, urls: orderEmailSources(urls, urlKeywords, r.contactPage), cp: r.contactPage || '', note, copy: false, prio, evidence, keywords, urlKeywords });
     b.setAttribute('aria-label', 'Why this email? Show details for ' + v);
   });
 }
@@ -724,7 +751,7 @@ const srcPop = (() => {
       d.prio.con.forEach(x => add('sp-why sp-con', '✗ ' + x));
     }
     if (Array.isArray(d.keywords) && d.keywords.length) {
-      add('sp-title', d.keywords.length > 1 ? `Picked for keywords (${d.keywords.length})` : 'Picked for keyword');
+      add('sp-title', d.keywords.length > 1 ? 'Picked for keywords' : 'Picked for keyword');
       d.keywords.forEach(k => {
         const row = add('sp-kw', '');
         const kw = document.createElement('span');
@@ -746,15 +773,17 @@ const srcPop = (() => {
       : hasEvidence
         ? (d.urls.length > 1 ? `Evidence locations (${d.urls.length})` : 'Source evidence')
         : (d.urls.length > 1 ? `Found on ${d.urls.length} pages` : 'Found on this page'));
-    d.urls.forEach(u => {
+    // a footer email is on every page: the popup lists the important pages and says how many more there are
+    const MAX_SOURCE_ROWS = 6;
+    const urlKw = Array.isArray(d.urlKeywords) ? d.urlKeywords : [];
+    d.urls.slice(0, MAX_SOURCE_ROWS).forEach(u => {
       const row = document.createElement(isHttp(u) ? 'a' : 'div');
       row.className = 'sp-url' + (isEmailSource ? ' sp-url-email' : '');
       if (isHttp(u)) { row.href = u; row.target = '_blank'; row.rel = 'noopener noreferrer'; }
-      const keywordUrlMatch = isEmailSource && Array.isArray(d.keywords) &&
-        d.keywords.some(k => k.where === 'page URL' && typeof k.url === 'string' && same(k.url, u));
-      if (keywordUrlMatch) {
+      const rowKeywords = isEmailSource ? [...new Set(urlKw.filter(k => typeof k.url === 'string' && same(k.url, u)).map(k => k.keyword))] : [];
+      if (rowKeywords.length) {
         row.classList.add('sp-url-keyword-match');
-        row.title = 'This page URL matched a selected keyword';
+        row.title = 'This page URL matched the keyword: ' + rowKeywords.join(', ');
       }
       const tag = (() => {
         try {
@@ -774,6 +803,12 @@ const srcPop = (() => {
         row.appendChild(b);
       }
       const s = document.createElement('span'); s.className = 'sp-path'; s.textContent = short(u); row.appendChild(s);
+      if (rowKeywords.length) {
+        const k = document.createElement('span');
+        k.className = 'sp-kw-word sp-kw-url sp-row-kw';
+        k.textContent = '“' + rowKeywords[0] + '”' + (rowKeywords.length > 1 ? ' +' + (rowKeywords.length - 1) : '');
+        row.appendChild(k);
+      }
       el.appendChild(row);
       if (!isEmailSource && evidence && evidence.kinds.length) {
         const kinds = evidence.kinds.map(kind => kind === 'Structured metadata'
@@ -781,6 +816,7 @@ const srcPop = (() => {
         add('sp-note', 'Evidence: ' + kinds.join(', '));
       }
     });
+    if (d.urls.length > MAX_SOURCE_ROWS) add('sp-note', `+ ${d.urls.length - MAX_SOURCE_ROWS} more page${d.urls.length - MAX_SOURCE_ROWS > 1 ? 's' : ''} with this email`);
     if (d.note) add('sp-note', d.note);
     if (d.copy) add('sp-hint', 'Click to copy');
     el.hidden = false;

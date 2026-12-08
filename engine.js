@@ -1,5 +1,5 @@
 /* ==========================================================================
-   CONTACT DETAILS FINDER PRO - EXTRACTION ENGINE (v3.8.10)
+   CONTACT DETAILS FINDER PRO - EXTRACTION ENGINE (v3.8.11)
    Fetch crawler + extractors + background-tab renderer. No UI code lives here,
    so the same file runs in the extension page and in the Node benchmark (bench/).
    Needs globals: fetch, DOMParser, libphonenumber (vendor/), CDF_TLDS (tlds.js)
@@ -1134,6 +1134,10 @@ const CDF = (() => {
       (S.dynMail || (S.dynMail = new Set())).add(pageUrl);
       break;
     }
+    // signs that a script writes contact details into this page after it loads (the browser may see more)
+    info.jsMail = /<noscript[^>]*>[^<]{0,300}(?:e-?mail|javascript)/i.test(raw) ||
+      /(?:document\.write|innerHTML|insertAdjacentHTML|\.href\s*=|setAttribute\(\s*["']href)[^;\n]{0,160}(?:mailto|e-?mail)/i.test(raw) ||
+      /\b(?:data-(?:e-?mail|mail|enc-?email|cfemail)|class=["'][^"']*(?:e-?mail-?(?:protect|obfusc|hide|link)|eeb-|spam-?protect))/i.test(raw);
     S.mailtoEmails = new Set(anchors.filter(a => /^mailto:/i.test((a.getAttribute('href') || '').trim()))
       .flatMap(a => safeDec(a.getAttribute('href').trim().slice(7)).split('?')[0].split(',').map(cleanEmail).filter(Boolean)));
     const rememberEmailContext = (rawEmail, el) => {
@@ -1158,7 +1162,7 @@ const CDF = (() => {
         if (!/^https?:$/.test(u.protocol) || /\.(pdf|jpe?g|png|gif|webp|zip|svg|css|js|mp4|mp3|docx?|xlsx?)$/i.test(u.pathname)) return;
         const host = u.hostname.toLowerCase().replace(/^www\./, '');
         const urlMatches = matchingPageUrlKeywords(S, u.href);
-        const textMatches = matchingPageKeywords(S, linkText || '');
+        const textMatches = matchingPageKeywords(S, linkText || '').filter(k => keywordPageUrlOk(S, u.href, k));
         const keywordEvidence = [
           ...urlMatches.map(keyword => ({ keyword, sourceUrl: u.href, matchedIn: 'page URL' })),
           ...textMatches.map(keyword => ({ keyword, sourceUrl: pageUrl, matchedIn: 'link text' }))
@@ -1451,14 +1455,30 @@ const CDF = (() => {
       return true;
     });
   }
+  // Can this address be a keyword page at all? Not an archive of other people's posts, and - for the given
+  // keyword - not a long article slug that merely mentions it (see matchingPageUrlKeywords)
+  function keywordPageUrlOk(S, value, keyword) {
+    let path = '';
+    try { path = new URL(String(value || '')).pathname; } catch (e) { return true; }
+    if (/\/(?:tags?|author|authors)\/|\/page\/\d+\/?$/i.test(path)) return false;
+    const slug = (path.split('/').filter(Boolean).pop() || '').replace(/\.\w{2,5}$/, '');
+    const words = slug.split(/[-_]+/).filter(Boolean).length;
+    return words <= 5 || String(keyword).trim().split(/\s+/).length * 2 >= words;
+  }
   function matchingPageUrlKeywords(S, value) {
     let text = String(value || '');
     try {
       const url = new URL(text);
       const path = url.pathname.replace(/^\/web\/guest\/posts?(?=\/|$)/i, ' ');
-      text = url.hostname + ' ' + path + ' ' + url.search;
+      // the site's own name never makes every page a keyword page (contribute-magazine.com); a subdomain may
+      // (contribute.example.org)
+      const host = url.hostname.toLowerCase().replace(/^www\./, '');
+      const sub = S.reg && host.endsWith('.' + S.reg) ? host.slice(0, -S.reg.length - 1) : host === S.reg ? '' : host;
+      text = sub + ' ' + path + ' ' + url.search;
     } catch (e) {}
-    return matchingPageKeywords(S, text);
+    // archives (/tag/guest-post/, /author/guest-post/page/3/) and long article slugs that merely mention a
+    // keyword ("why-your-guest-post-gets-rejected") are not the site's write-for-us page
+    return matchingPageKeywords(S, text).filter(k => keywordPageUrlOk(S, value, k));
   }
   function mergeKeywordEvidence(...lists) {
     const merged = new Map();
@@ -1578,6 +1598,22 @@ const CDF = (() => {
       if (r.err === 'unsafe-url') S.unsafeBlocked++;
       return r.ok ? r.html : '';
     });
+    // a sitemap / WordPress page whose address (or title) has one of the user's keywords is a keyword page,
+    // with the same priority as a keyword link on the site
+    const takeFound = (url, sc, title) => {
+      const kw = [...new Set([...matchingPageUrlKeywords(S, url), ...(title ? matchingPageKeywords(S, title) : [])])];
+      // /write-for-us/ before /blog/2023/05/how-to-write-a-guest-post/ (a blog about guest posting lists hundreds)
+      let depth = 1;
+      try { depth = new URL(url).pathname.split('/').filter(Boolean).length; } catch (e) {}
+      // a deep article whose slug starts with a contact word is not a contact page
+      // (/article/cats/pet-health/contact-dermatitis-in-cats - petplace.com sitemap)
+      let slugWords = 0;
+      try { slugWords = (new URL(url).pathname.split('/').filter(Boolean).pop() || '').split(/[-_]+/).filter(Boolean).length; } catch (e) {}
+      if (depth >= 3 && slugWords >= 3) sc = Math.min(sc, 3); // still read while no email is known (its footer may carry it)
+      if (kw.length) take(S, [{ url, score: Math.max(sc, 12 - 0.5 * Math.max(0, depth - 1)), base: sc, keywordMatch: true,
+        keywordEvidence: kw.map(keyword => ({ keyword, sourceUrl: url, matchedIn: 'page URL' })) }], 'sitemap');
+      else if (sc >= 3) take(S, [{ url, score: sc }], 'sitemap');
+    };
     const fromMap = xml => {
       let n = 0;
       for (const m of xml.matchAll(LOC_RE)) {
@@ -1585,8 +1621,7 @@ const CDF = (() => {
         try {
           const u = new URL(m[1]);
           if (u.hostname.replace(/^www\./, '') !== S.site || /\.xml(\.gz)?$/i.test(u.pathname)) continue;
-          const sc = score(u.pathname);
-          if (sc >= 3) take(S, [{ url: u.href, score: sc }], 'sitemap');
+          takeFound(u.href, score(u.pathname));
         } catch (e) {}
       }
     };
@@ -1597,8 +1632,8 @@ const CDF = (() => {
     ]);
     try {
       for (const p of JSON.parse(wp) || []) {
-        const sc = score(new URL(p.link).pathname + ' ' + ((p.title && p.title.rendered) || ''));
-        if (sc >= 3) take(S, [{ url: p.link, score: sc }], 'sitemap');
+        const title = (p.title && p.title.rendered) || '';
+        takeFound(p.link, score(new URL(p.link).pathname + ' ' + title), title);
       }
     } catch (e) {}
     xmls.forEach(fromMap);
@@ -1615,12 +1650,38 @@ const CDF = (() => {
     (await Promise.all([...kids].slice(0, 4).map(u => get(u)))).forEach(fromMap);
   }
 
+  // No keyword page linked from the site or listed in its sitemap: try the usual addresses of the user's first
+  // keywords directly (/write-for-us/, /guest-post/, /contribute/...). Common slugs first, the user's order within.
+  const KW_SLUGS = {
+    'write for us': ['write-for-us'], 'guest post': ['guest-post'], 'guest posts': ['guest-posts'], 'guest posting': ['guest-posting'],
+    'contribute': ['contribute'], 'submit a guest post': ['submit-guest-post'], 'guest post guidelines': ['guest-post-guidelines'],
+    'become a contributor': ['become-a-contributor'], 'submission guidelines': ['submission-guidelines'],
+    'author guidelines': ['author-guidelines'], 'guest blogging': ['guest-blogging'], 'guest author': ['guest-author'],
+    'submit an article': ['submit-an-article'], 'write for me': ['write-for-me'], 'editorial guidelines': ['editorial-guidelines']
+  };
+  function addKeywordGuesses(S) {
+    if (!S.pageKeywords.length || !S.origin || S.keywordVisited || [...S.pool.values()].some(v => v.keywordMatch)) return;
+    // English addresses on an English site only: on a Japanese shop "/write-for-us/" is a sure 404 that costs a
+    // request slot a real page needed (bl.takeshobo.co.jp)
+    if (S.homeLang && !/^en\b/.test(S.homeLang)) return;
+    const known = S.pageKeywords.filter(k => KW_SLUGS[k.toLowerCase()]), rest = S.pageKeywords.filter(k => !KW_SLUGS[k.toLowerCase()]);
+    const slugs = [...new Set([...known.flatMap(k => KW_SLUGS[k.toLowerCase()]),
+      ...rest.map(k => k.toLowerCase().normalize('NFKD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '')).filter(s => s.length >= 4)])]
+      .slice(0, S.cfg.exhaustive ? 5 : 3);
+    take(S, slugs.map((slug, i) => {
+      const url = S.origin + '/' + slug + '/';
+      return { url, score: 5.5 - i * 0.01, base: 5.5, keywordMatch: true,
+        keywordEvidence: matchingPageUrlKeywords(S, url).map(keyword => ({ keyword, sourceUrl: url, matchedIn: 'page URL' })) };
+    }), 'kw-guess');
+  }
   function addGuesses(S, info) {
     const tld = S.site.split('.').pop(), lang = (info.lang || '').slice(0, 2);
     const list = [...new Set([...(GUESS_LANG[tld] || GUESS_LANG[lang] || []), ...(info.shopify ? ['/pages/contact'] : []), ...GUESS_BASE])].slice(0, S.cfg.guesses);
     take(S, list.map((p, i) => ({ url: S.origin + p, score: 5.6 - i * 0.01 })), 'guess');
   }
 
+  // OpenCart's contact page posts its form to route=information/contact (v2/v3) or information/contact.send / |send (v4)
+  const OC_CONTACT_FORM = /<form[^>]+action=["'][^"']*route=information\/contact/i;
   async function visit(S, item) {
     S.attempts++;
     const p = await fetchPage(item.url, S.cfg.pageTimeout, S.signal, { safeRedirects: S.safeRedirects });
@@ -1635,6 +1696,7 @@ const CDF = (() => {
       const unread = p.blocked || p.err === 'redirect' || p.err === 'unsafe-url' || p.err === 'timeout' || p.status === 403 || p.status === 429 || p.status >= 500;
       if (p.err === 'redirect') S.redirectBlocked++;
       if (p.err === 'unsafe-url') S.unsafeBlocked++;
+      if (p.status === 429) S.rateLimited = true;
       if (unread && item.score >= 5 && !S.missed.includes(item.url)) S.missed.push(item.url);
       return;
     }
@@ -1642,17 +1704,23 @@ const CDF = (() => {
     if (fk === S.homeKey || (fk !== ukey(item.url) && S.seen.has(fk))) return; // redirected home / to a page we already have
     S.seen.add(fk);
     if (SOFT404.test(p.html.slice(0, 6000))) return;
+    const routeContact = item.kind === 'route-guess';
+    if (routeContact && !OC_CONTACT_FORM.test(p.html)) return; // not OpenCart's contact page: a homepage copy, a 200 "not found"
     S.pages++;
     let path = '';
     try { path = new URL(p.url).pathname; } catch (e) {}
     // Contact page = contact-like URL, or a link literally labelled "Contact" (not just "Stay in touch")
-    const cs = Math.max(score(path), item.kind === 'link' && item.text >= 9 ? item.text : 0);
-    S.pageScore.set(fk, Math.max(score(path), item.kind === 'link' ? item.text || 0 : 0)); // what kind of page (contact 9+, about 5+) - for the email filter
+    const cs = routeContact ? 10 : Math.max(score(path), item.kind === 'link' && item.text >= 9 ? item.text : 0);
+    S.pageScore.set(fk, Math.max(cs, score(path), item.kind === 'link' ? item.text || 0 : 0)); // what kind of page (contact 9+, about 5+) - for the email filter
     const info = extract(p.html, p.url, S, cs >= 6, item.keywordEvidence || []);
-    if (cs >= 6 && (!S.contact || cs > S.contact.score)) S.contact = { url: p.url, score: cs, thin: info.textLen < 500 || info.spa, jsOnly: info.spa || info.textLen < 200 };
+    if (cs >= 6 && (!S.contact || cs > S.contact.score)) S.contact = { url: p.url, score: cs, thin: info.textLen < 500 || info.spa, jsOnly: info.spa || info.textLen < 200, jsMail: !!info.jsMail };
     take(S, info.links, 'link');
   }
 
+  function startDiscovery(S) {
+    S.discoveryLater = false;
+    S.discovery = discover(S).catch(e => { recordScanError(S, 'Site discovery', e); }).then(() => addKeywordGuesses(S));
+  }
   async function runPool(S) {
     const inflight = new Set();
     for (;;) {
@@ -1669,6 +1737,8 @@ const CDF = (() => {
         inflight.add(p);
       }
       if (!inflight.size) {
+        // the links are read: now the sitemap (keyword pages) - unless the site already said "too many requests"
+        if (S.discoveryLater && !S.rateLimited && !outOfBudget(S) && !enough(S)) startDiscovery(S);
         if (S.discovery && !outOfBudget(S) && !enough(S)) {
           const d = S.discovery;
           S.discovery = null;
@@ -1720,18 +1790,24 @@ const CDF = (() => {
     }
     setHost(S, home.url);
     S.homeKey = ukey(home.url); S.seen.add(S.homeKey); S.pages = 1;
-    if (S.inputHost && S.inputHost !== S.site && sameBrandDomain('https://' + S.inputHost, S.site)) {
-      // The entered host may still serve its original OpenCart contact route after the homepage moved.
-      take(S, [{ url: 'https://' + S.inputHost + '/index.php?route=information/contact', score: 10, textScore: 10 }], 'link');
-    }
     const info = extract(home.html, home.url, S, false);
+    S.homeLang = info.lang || '';
     S.shell = info.textLen < 600 || info.anchors < 8 || (info.spa && info.textLen < 1500);
     take(S, info.links, 'link');
     const strong = [...S.pool.values()].some(v => v.score >= 9);
     if (!strong) addGuesses(S, info);
-    if (S.cfg.sitemaps === 'always' || !strong) {
-      S.discovery = discover(S).catch(e => { recordScanError(S, 'Site discovery', e); });
+    if (!strong && S.inputHost && S.inputHost !== S.site && sameBrandDomain('https://' + S.inputHost, S.site)) {
+      // The entered host may still serve its original OpenCart contact route after the homepage moved. Only a
+      // guess: visit() keeps it only when the page really is OpenCart's contact form (a domain that answers every
+      // URL with its homepage must not become the "contact page").
+      take(S, [{ url: 'https://' + S.inputHost + '/index.php?route=information/contact', score: 5.55 }], 'route-guess');
     }
+    // With keywords, the sitemap is always read: a write-for-us page is often linked only from a blog post or
+    // the sitemap, never from the homepage. If no keyword page turns up anywhere, the common addresses are tried.
+    // When the homepage already links a contact page, the sitemap waits until those links are read (runPool):
+    // six sitemap requests on top of the first page requests trip rate limits (HTTP 429 - www.aichi-u.ac.jp).
+    if (S.cfg.sitemaps === 'always' || !strong) startDiscovery(S);
+    else if (S.pageKeywords.length) S.discoveryLater = true;
     await runPool(S);
   }
 
@@ -1773,7 +1849,11 @@ const CDF = (() => {
     }
     if (mode === 'auto') {
       if (em) return null;
-      const urls = [S.contact && S.contact.url, ...S.missed].filter(Boolean).slice(0, 2);
+      // the contact page goes to the browser only when the browser can show more than the crawler read: it is
+      // (nearly) empty without JavaScript, or a script writes an email into it. An ordinary contact page with
+      // just a form does not (on a 1000-domain list that was ~1 in 3 sites, each a needless browser tab).
+      const c = S.contact, needs = c && (c.thin || c.jsOnly || c.jsMail);
+      const urls = [needs ? c.url : '', ...S.missed].filter(Boolean).slice(0, 2);
       return urls.length ? { urls } : null;
     }
     // deep, no email yet: the home page in the browser too (a footer / menu JavaScript puts there, links the
@@ -2324,5 +2404,5 @@ const CDF = (() => {
     return { html: document.documentElement.outerHTML + '<div>' + extra.join('') + '</div>', url: location.href };
   }
 
-  return { scan, extractPage, isBlocked, score, MODES, WORKERS, SOC_KEYS, hasContacts, hasLinks, statusOf, chromeRenderer, mxChecker, setFetch, version: '3.8.10' };
+  return { scan, extractPage, isBlocked, score, MODES, WORKERS, SOC_KEYS, hasContacts, hasLinks, statusOf, chromeRenderer, mxChecker, setFetch, version: '3.8.11' };
 })();

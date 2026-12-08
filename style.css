@@ -2252,6 +2252,10 @@ html[data-theme="light"] .form-likely {
   box-shadow: 0 14px 40px rgba(0, 0, 0, 0.35);
   font-size: 12.5px;
   line-height: 1.45;
+  /* never taller than the window: a long list scrolls inside the card */
+  max-height: min(560px, calc(100vh - 16px));
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 #src-pop[hidden] {
@@ -2503,6 +2507,13 @@ html[data-theme="light"] .form-likely {
   border-color: #16a34a;
   background: #064e3b;
   color: #d1fae5;
+}
+
+#src-pop .sp-row-kw {
+  flex: none;
+  margin-left: auto;
+  font-size: 10.5px;
+  white-space: nowrap;
 }
 
 #src-pop .sp-kw-where {
