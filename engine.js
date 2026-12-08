@@ -1,5 +1,5 @@
 /* ==========================================================================
-   CONTACT DETAILS FINDER PRO - EXTRACTION ENGINE (v3.8.17)
+   CONTACT DETAILS FINDER PRO - EXTRACTION ENGINE (v3.8.18)
    Fetch crawler + extractors + background-tab renderer. No UI code lives here,
    so the same file runs in the extension page and in the Node benchmark (bench/).
    Needs globals: fetch, DOMParser, libphonenumber (vendor/), CDF_TLDS (tlds.js)
@@ -1142,6 +1142,7 @@ const CDF = (() => {
       segs[segs.length - 1].split(/[-_]+/).length >= 4) return true; // /blog/how-to-pitch-a-guest-post
     return !keywordPageUrlOk(S, pageUrl, 'x'); // a long slug that only mentions a keyword
   }
+  const SELLER_KW = /\b(?:guest (?:post|posts|posting|blogging|article|articles)|sponsored|paid)\b/;
   function guestPageEvidence(S, doc, pageUrl, lang) {
     if (!S.pageKeywords.length) return [];
     const firstSeg = s => String(s || '').replace(/\s+/g, ' ').split(/\s*[|:]\s|\s[\-–—·»]\s|\s[–—»]\s?/)[0].trim(); // "Write for Us: Read our guidelines" -> "Write for Us"
@@ -1152,13 +1153,19 @@ const CDF = (() => {
     const intent = GUEST_INTENT.test(mainText);
     const english = !lang || /^en\b/.test(lang);
     const namesItself = heads.some(h => short(h) && HEAD_INTENT.test(h) && matchingPageKeywords(S, h).length);
+    // The title / heading IS one of the keywords ("Engage with us", "Advertise", "Work with us" - phrases the
+    // user typed in): the site named the page that way. Not the seller words ("Guest Posting", "Sponsored
+    // Post"): a service page carries those, so they still need an invitation in the text.
+    const isHeadKw = h => { const n = normalizeKeywordText(h); return S.pageKeywords.some(k => !SELLER_KW.test(k) && (n === k || matchingPageKeywords(S, h).includes(k) && n.split(' ').length === k.split(' ').length)); };
+    const exactHead = heads.some(isHeadKw);
     // A blog post / article ("The Publisher's Guide to Guest Post Marketplaces", "/blog/why-guest-posts-fail")
     // is never the site's guest-post page, whatever it says about guest posting - unless it is titled
     // "Write for Us" / "Guest Post Guidelines" itself (some sites publish that page as a post)
-    if (isArticlePage(doc, S, pageUrl) && !namesItself) return [];
+    // (Joomla marks every page "Article" in its structured data, so a page titled with a keyword itself stays)
+    if (!namesItself && !exactHead && isArticlePage(doc, S, pageUrl)) return [];
     // "Write for us", "Guest post guidelines", "Contribute": the page names itself - "Guest Posting Services",
     // "Guest Post Packages" (a seller's page) only with an invitation in its text
-    if (headKw.length && (namesItself || intent || !english))
+    if (headKw.length && (namesItself || exactHead || intent || !english))
       return headKw.map(keyword => ({ keyword, sourceUrl: pageUrl, matchedIn: 'page title' }));
     if (!intent) return [];
     const kw = [...new Set([...heads.flatMap(h => matchingPageKeywords(S, h)), ...matchingPageKeywords(S, mainText, true)])];
@@ -2615,5 +2622,5 @@ const CDF = (() => {
     return { html: document.documentElement.outerHTML + '<div>' + extra.join('') + '</div>', url: location.href };
   }
 
-  return { scan, extractPage, isBlocked, score, MODES, WORKERS, SOC_KEYS, hasContacts, hasLinks, statusOf, chromeRenderer, mxChecker, setFetch, version: '3.8.17' };
+  return { scan, extractPage, isBlocked, score, MODES, WORKERS, SOC_KEYS, hasContacts, hasLinks, statusOf, chromeRenderer, mxChecker, setFetch, version: '3.8.18' };
 })();
