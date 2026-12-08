@@ -435,3 +435,10 @@ The tool cannot reach a site that ignores the user's network; a VPN in the site'
 - **Help text** under the keyword box rewritten: it still said dark green meant a keyword in the page URL (wrong since v3.8.13).
 - Checks: usm.my with `engage with us` -> all 9 addresses green from the page title, without the keyword none (as before); vefogix / redeagle / makealivingwriting verdicts unchanged; JS email tests, hiding-method negatives and mocks unchanged.
 - Regression (v3.8.17 then v3.8.18): green emails identical on 21 English blogs (vefogix, unboundb2b, redeagle, techdogs, gettingsmart, makealivingwriting...) with the default keywords; found emails identical on 46 domains except diamond.jp and 47news.jp (run-to-run variance seen before).
+
+## Z. v3.8.19 Keyword "contact" and pages headed only by an h2
+
+- **Problem:** with the keyword `contact`, `airhub.com/contact.html` (has `info@airhub.com` in its content) gave no green email. Two reasons: (1) the site uses the same title on every page ("Airhub Technologies Private Limited") and has no `<h1>` - the page heading "Contact Us" is an `<h2>`, which was not read; (2) v3.8.18 wanted the heading to be exactly the keyword, and "Contact Us" has one word more than "contact".
+- **Fix:** (1) a page without `<h1>` whose address names a keyword (`/contact.html`) uses its first `<h2>` outside the header / menu / footer as its heading; (2) small filler words (us, me, with, our, the, a, an, page, here, now, today) are left out on both sides before comparing, so "Contact Us" = `contact`, "Advertise with us" = `advertise`. Seller words stay excluded as in Y.
+- Checks: airhub.com with `contact` -> `info@airhub.com` green, without it grey; usm.my with `engage with us` still green; with `contact`, lifehack.org contact page addresses green, petplace.com not (its contact page has only a form); JS email tests, hiding-method negatives and mocks unchanged.
+- Regression (v3.8.18 then v3.8.19), default keywords: green emails identical on 23 sites (21 English blogs + usm.my + airhub.com).

@@ -1,5 +1,5 @@
 /* ==========================================================================
-   CONTACT DETAILS FINDER PRO - EXTRACTION ENGINE (v3.8.18)
+   CONTACT DETAILS FINDER PRO - EXTRACTION ENGINE (v3.8.19)
    Fetch crawler + extractors + background-tab renderer. No UI code lives here,
    so the same file runs in the extension page and in the Node benchmark (bench/).
    Needs globals: fetch, DOMParser, libphonenumber (vendor/), CDF_TLDS (tlds.js)
@@ -1142,11 +1142,19 @@ const CDF = (() => {
       segs[segs.length - 1].split(/[-_]+/).length >= 4) return true; // /blog/how-to-pitch-a-guest-post
     return !keywordPageUrlOk(S, pageUrl, 'x'); // a long slug that only mentions a keyword
   }
+  const HEAD_FILLER = new Set(['us', 'me', 'with', 'our', 'the', 'a', 'an', 'page', 'here', 'now', 'today']);
   const SELLER_KW = /\b(?:guest (?:post|posts|posting|blogging|article|articles)|sponsored|paid)\b/;
   function guestPageEvidence(S, doc, pageUrl, lang) {
     if (!S.pageKeywords.length) return [];
     const firstSeg = s => String(s || '').replace(/\s+/g, ' ').split(/\s*[|:]\s|\s[\-–—·»]\s|\s[–—»]\s?/)[0].trim(); // "Write for Us: Read our guidelines" -> "Write for Us"
-    const heads = [firstSeg(doc.title), ...[...doc.querySelectorAll('h1')].slice(0, 2).map(h => firstSeg(h.textContent))].filter(Boolean);
+    const h1s = [...doc.querySelectorAll('h1')].slice(0, 2);
+    const heads = [firstSeg(doc.title), ...h1s.map(h => firstSeg(h.textContent))].filter(Boolean);
+    // Template sites: the same title on every page and no <h1> - the page's heading is its first <h2>
+    // ("Contact Us" on /contact.html). Used only when the page's address names the keyword too.
+    if (!h1s.length && matchingPageUrlKeywords(S, pageUrl).length) {
+      const h2 = [...doc.querySelectorAll('h2')].find(h => !h.closest('header,nav,footer,aside,[role="navigation"],[role="contentinfo"]'));
+      if (h2) heads.push(firstSeg(h2.textContent));
+    }
     const short = s => s.split(' ').length <= 7;
     const headKw = [...new Set(heads.filter(short).flatMap(h => matchingPageKeywords(S, h)))];
     const mainText = keywordPageText(doc);
@@ -1156,7 +1164,10 @@ const CDF = (() => {
     // The title / heading IS one of the keywords ("Engage with us", "Advertise", "Work with us" - phrases the
     // user typed in): the site named the page that way. Not the seller words ("Guest Posting", "Sponsored
     // Post"): a service page carries those, so they still need an invitation in the text.
-    const isHeadKw = h => { const n = normalizeKeywordText(h); return S.pageKeywords.some(k => !SELLER_KW.test(k) && (n === k || matchingPageKeywords(S, h).includes(k) && n.split(' ').length === k.split(' ').length)); };
+    // "Contact Us" is the keyword "contact", "Engage" / "Engage with us" the same page: small filler words
+    // (us, with, our, page...) are left out on both sides before comparing.
+    const core = s => normalizeKeywordText(s).split(' ').filter(w => w && !HEAD_FILLER.has(w));
+    const isHeadKw = h => { const n = core(h); return n.length > 0 && S.pageKeywords.some(k => { const c = core(k); return !SELLER_KW.test(k) && c.length > 0 && c.length === n.length && (c.join(' ') === n.join(' ') || matchingPageKeywords(S, h).includes(k)); }); };
     const exactHead = heads.some(isHeadKw);
     // A blog post / article ("The Publisher's Guide to Guest Post Marketplaces", "/blog/why-guest-posts-fail")
     // is never the site's guest-post page, whatever it says about guest posting - unless it is titled
@@ -2622,5 +2633,5 @@ const CDF = (() => {
     return { html: document.documentElement.outerHTML + '<div>' + extra.join('') + '</div>', url: location.href };
   }
 
-  return { scan, extractPage, isBlocked, score, MODES, WORKERS, SOC_KEYS, hasContacts, hasLinks, statusOf, chromeRenderer, mxChecker, setFetch, version: '3.8.18' };
+  return { scan, extractPage, isBlocked, score, MODES, WORKERS, SOC_KEYS, hasContacts, hasLinks, statusOf, chromeRenderer, mxChecker, setFetch, version: '3.8.19' };
 })();
