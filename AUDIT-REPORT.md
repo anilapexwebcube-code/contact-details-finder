@@ -355,3 +355,19 @@ Audit of the three commits after v3.8.10 (domain exclusions, OpenCart contact ro
 - Light green email (keyword in a page title / content): at most 2 keywords, one per keyword - page title before content, a phrase ("write for us") before a lone word ("contribute"), then the user's keyword order.
 - Not green: no keywords.
 - The card never grows past the window (max 560 px, scrolls inside); at most 6 source pages are listed, with "+ N more pages" for a header / footer email.
+
+## T. v3.8.12 keyword emails only from real guest-post pages, never from the footer
+
+Reported on www.vefogix.com: `nova@vefogix.com` sits in the site footer, so it is on every page, and it was shown green (keyword email) because several pages had a keyword in their address ("/guest-posting-services/", "/marketplace/seo/guest-posts/"). A keyword in a URL, or any keyword somewhere on a page, says nothing about guest posts. New rule:
+
+- **Only guest-post pages count.** A page is a guest-post page when (1) its title or main heading names it - "Write for Us", "Guest Post Guidelines", "Submit a Guest Post", "Become a Contributor" (a short heading with a keyword plus an invite word); a heading like "Guest Posting Services" (a seller's page) counts only if the page text also invites submissions; or (2) its own text invites guest posts - "we accept guest posts", "send your pitch to", "our guest post guidelines", "write for us". A keyword in the page address, in a link to the page, or a blog post that merely talks about guest posting does not make a guest-post page.
+- **Only emails in the page's own content.** Emails in the header, footer, menu or sidebar (`<footer>`, `<header>`, `<nav>`, `<aside>`, their ARIA roles, and footer / sidebar / widget / copyright / menu classes) are not keyword emails, even on a guest-post page. On a site with no such markup, an email that also appears on 2+ other (non guest-post) pages is treated as the footer address. Links standing alone (menu items) are left out of the invite check, so a "Write for us" menu link on every page does not make every page a guest-post page.
+- **Colours.** Dark green: on a guest-post page named by its title / heading (the keyword shows on that source page row). Light green: on a page whose content invites guest posts (popup shows at most 2 keywords). Old saved results with URL matches are no longer coloured.
+- The address and link text of a page still decide which pages the crawler reads first - they just no longer make an email green.
+- **Checks.** Mock sites (footer email on every page incl. the write-for-us page; a blog post at `/guest-post/` with an author email; a "Resources" page whose text invites guest articles; the same site built with plain `<div>` menus / footers), Fast / Smart / Deep: 6/6 - only the write-for-us email (dark green) and the invite-text email (light green) are keyword emails. Earlier mock suites (sitemap-only / unlinked keyword pages, JS emails, runtime links, OpenCart) unchanged. 17 live blogs, v3.8.11 vs v3.8.12 keyword emails:
+  - vefogix.com `nova@` (footer) - no longer green;
+  - unboundb2b.com `sales@` and redeagle.tech `hello@` (`<footer>`) - no longer green; redeagle's `editorial@` (in the page) stays;
+  - gettingsmart.com `info@` (Contact page with a "write for us" menu link) and yourhealthmagazine.net `support@` (on 6 pages) / `publish@` (print-edition pages) - no longer green; `writeforus@` and the editor's Gmail stay;
+  - makealivingwriting.com keeps only `editor@` (the guidelines page), tryforward.io only `info@tryforward.io` (in the page text);
+  - techdogs, towardsanalytic, seeresponse, english-efl, petmedaily, bewrit unchanged.
+  - All emails found are the same on all 17. Regression on 41 domains: 40 identical; sfrrj.umin.jp stopped answering during the run (timed out afterwards for both versions).

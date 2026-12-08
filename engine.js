@@ -1,5 +1,5 @@
 /* ==========================================================================
-   CONTACT DETAILS FINDER PRO - EXTRACTION ENGINE (v3.8.11)
+   CONTACT DETAILS FINDER PRO - EXTRACTION ENGINE (v3.8.12)
    Fetch crawler + extractors + background-tab renderer. No UI code lives here,
    so the same file runs in the extension page and in the Node benchmark (bench/).
    Needs globals: fetch, DOMParser, libphonenumber (vendor/), CDF_TLDS (tlds.js)
@@ -717,7 +717,11 @@ const CDF = (() => {
       const all = S.ctxAll || (S.ctxAll = new Map()), prev = all.get(e) || '';
       if (prev.length < 1200 && !prev.includes(emailContext)) all.set(e, (prev + ' | ' + emailContext).slice(0, 1200));
     }
-    if (S.currentKeywordEvidence && S.currentKeywordEvidence.length) {
+    // a keyword email: on a guest-post page AND in that page's own content (a footer / header / menu email is on
+    // every page). A page without any header / footer markup can't tell - finalize() checks those across pages.
+    const onGuestPage = !!(S.currentKeywordEvidence && S.currentKeywordEvidence.length && S.pageMain && S.pageMain.has(e));
+    if (onGuestPage) {
+      (S.pageHasBoiler ? (S.kwSure || (S.kwSure = new Set())) : (S.kwUnsure || (S.kwUnsure = new Set()))).add(e);
       S.keywordEmails.add(e);
       let pages = S.keywordEmailEvidence.get(e);
       if (!pages) S.keywordEmailEvidence.set(e, pages = new Map());
@@ -735,7 +739,7 @@ const CDF = (() => {
     const d = e.slice(e.indexOf('@') + 1);
     const own = !!S.site && (d === S.site || d.endsWith('.' + S.site) || regDomain(d) === S.reg);
     const conf = src === 3 || own && src === 2 ? 3 : src === 2 && (FREEMAIL.test(d) || S.onContact) ? 2 : 1;
-    if (S.currentKeywordEvidence && S.currentKeywordEvidence.length && conf >= 2) S.keywordEmailMain.add(e);
+    if (onGuestPage && conf >= 2) S.keywordEmailMain.add(e);
     const cur = S.emails.get(e);
     if (!cur) S.emails.set(e, { conf, own, n: S.emails.size, strong: linked, direct: !hiddenMetadata });
     else {
@@ -1029,6 +1033,79 @@ const CDF = (() => {
       .replace(/\s*[\[\(\{<]\s*(?:at|@)\s*[\]\)\}>]\s*/gi, '@').replace(/\s*[\[\(\{<]\s*dot\s*[\]\)\}>]\s*/gi, '.');
     return { tight: fix(tight), spaced: fix(spaced) };
   }
+  // ---- Where on the page an email sits: the page's own content, or the header / footer / menu / sidebar that
+  // every page repeats. A footer email is on every guest-post page too, which says nothing about guest posts
+  // (www.vefogix.com: nova@vefogix.com in the footer of every page).
+  const BOILER_TAG = /^(?:footer|header|nav|aside)$/;
+  const BOILER_ROLE = /^(?:contentinfo|banner|navigation|complementary)$/;
+  const BOILER_ATTR = /(?:^|[\s_-])(?:footer|foot|sidebar|widgets?|topbar|top-bar|copyright|site-info|masthead|header|navbar|nav|menu|offcanvas)(?=$|[\s_-])/i;
+  function boilerOf(el, bodyLen) {
+    for (let n = el, d = 0; n && n.nodeType === 1 && d < 40; n = n.parentElement, d++) {
+      const t = n.localName;
+      if (t === 'body' || t === 'html' || t === 'main' || t === 'article' || n.getAttribute('role') === 'main') return false;
+      const hit = BOILER_TAG.test(t) || BOILER_ROLE.test(n.getAttribute('role') || '') ||
+        BOILER_ATTR.test((n.getAttribute('class') || '') + ' ' + (n.getAttribute('id') || ''));
+      // a wrapper around most of the page ("has-header-image", "page-header-wrap") is not a footer
+      if (hit && (n.textContent || '').length < bodyLen * 0.5) return true;
+    }
+    return false;
+  }
+  const fixAt = s => s.replace(/＠/g, '@').replace(/\s*[\[\(\{<]\s*(?:at|@)\s*[\]\)\}>]\s*/gi, '@').replace(/\s*[\[\(\{<]\s*dot\s*[\]\)\}>]\s*/gi, '.');
+  // emails written in the page's own content (not only in its header / footer / menu / sidebar)
+  function locateEmails(doc) {
+    const main = new Set(), body = doc.body;
+    if (!body) return { main, bodyLen: 1, hasBoiler: false };
+    const bodyLen = (body.textContent || '').length || 1;
+    const put = (raw, el) => { const e = cleanEmail(raw); if (e && el && !boilerOf(el, bodyLen)) main.add(e); };
+    const walker = doc.createTreeWalker(body, 4);
+    let node, n = 0;
+    while ((node = walker.nextNode()) && n++ < 60000) {
+      const d = node.data;
+      if (!d || !/@|＠|[\[\(\{<]\s*at\s*[\]\)\}>]/i.test(d)) continue;
+      let el = node.parentElement;
+      if (!el || el.closest('script,style,noscript,template')) continue;
+      for (let k = 0, found = false; el && k < 3 && !found; k++, el = el.parentElement) {
+        const owner = el;
+        emailsIn(fixAt((el.textContent || '').slice(0, 3000)), x => { found = true; put(x, owner); });
+      }
+    }
+    doc.querySelectorAll('a[href]').forEach(a => {
+      const h = (a.getAttribute('href') || '').trim();
+      if (/^mailto:/i.test(h)) safeDec(h.slice(7)).split('?')[0].split(',').forEach(x => put(x, a));
+      const m = /email-protection#([0-9a-f]{6,})/i.exec(h);
+      if (m) put(cf(m[1]), a);
+    });
+    doc.querySelectorAll('[data-cfemail]').forEach(el => put(cf(el.getAttribute('data-cfemail') || ''), el));
+    doc.querySelectorAll('[data-user][data-domain],[data-name][data-domain]').forEach(el =>
+      put((el.getAttribute('data-user') || el.getAttribute('data-name')) + '@' + el.getAttribute('data-domain'), el));
+    const hasBoiler = !!doc.querySelector('footer,header,nav,[role="contentinfo"],[class*="footer"],[id*="footer"],[class*="Footer"],[id*="Footer"]');
+    return { main, bodyLen, hasBoiler };
+  }
+
+  // ---- Is this a guest-post page: the site inviting articles ("Write for us", "Guest post guidelines",
+  // "Submit a guest post", "Contribute")? Its title or main heading names it, or its own text invites
+  // submissions. A keyword in the page's address, in a link to it, or a blog post / sales page that merely
+  // mentions guest posts does not make a guest-post page.
+  const HEAD_INTENT = /write (?:for|with) (?:us|me)|guidelines|submi(?:t|ssion)|contribut|become an? |guest (?:author|writer|blogger|contributor)s?|accepting|wanted|looking for (?:writers|authors|contributors)|pitch/i;
+  const GUEST_INTENT = /\b(?:we(?:'re| are)? (?:now |currently |always |happily )?(?:accept(?:ing|s)?|welcom(?:e|es|ing)|publish(?:ing|es)?|(?:are )?looking for|open to)\b[^.!?]{0,40}\b(?:guest|contribut|submission|articles?|posts?|writers?|authors?|pitch)|(?:submit|send|email|pitch|share)(?: us)? (?:your|a) (?:guest|article|post|pitch|idea|story|draft|content|submission|topic)|(?:our|these|the) (?:guest[- ]post(?:ing)?|submission|contributor|contribution|editorial|writer'?s?|content|author) (?:guidelines|requirements|rules|policy|policies)|write (?:for|with) us|become an? (?:contributor|guest (?:author|writer|blogger|contributor))|accepting guest posts?|guest (?:posts?|articles?|contributions?|authors?|writers?) (?:are|is) welcome)/i;
+  function guestPageEvidence(S, doc, pageUrl, lang) {
+    if (!S.pageKeywords.length) return [];
+    const firstSeg = s => String(s || '').replace(/\s+/g, ' ').split(/\s[|\-–—:·»]\s|\s[|–—»]\s?/)[0].trim();
+    const heads = [firstSeg(doc.title), ...[...doc.querySelectorAll('h1')].slice(0, 2).map(h => firstSeg(h.textContent))].filter(Boolean);
+    const short = s => s.split(' ').length <= 7;
+    const headKw = [...new Set(heads.filter(short).flatMap(h => matchingPageKeywords(S, h)))];
+    const mainText = keywordPageText(doc);
+    const intent = GUEST_INTENT.test(mainText);
+    const english = !lang || /^en\b/.test(lang);
+    // "Write for us", "Guest post guidelines", "Contribute": the page names itself - "Guest Posting Services",
+    // "Guest Post Packages" (a seller's page) only with an invitation in its text
+    if (headKw.length && (heads.some(h => short(h) && HEAD_INTENT.test(h)) || intent || !english))
+      return headKw.map(keyword => ({ keyword, sourceUrl: pageUrl, matchedIn: 'page title' }));
+    if (!intent || !keywordPageUrlOk(S, pageUrl, 'x')) return []; // a blog post about guest posting is not the site's page
+    const kw = [...new Set([...heads.flatMap(h => matchingPageKeywords(S, h)), ...matchingPageKeywords(S, mainText, true)])];
+    return kw.map(keyword => ({ keyword, sourceUrl: pageUrl, matchedIn: 'page content' }));
+  }
+
   function keywordPageText(doc) {
     const main = doc.querySelector('main,[role="main"]') ||
       doc.querySelector('article,[itemprop="articleBody"],.entry-content,.post-content,.page-content,#content,#primary');
@@ -1036,6 +1113,15 @@ const CDF = (() => {
     root.querySelectorAll('nav,footer,aside,[role="navigation"],[role="contentinfo"],[role="complementary"],[class*="menu"],[id*="menu"],[class*="sidebar"],[id*="sidebar"],[class*="breadcrumb"],[id*="breadcrumb"],[class*="widget"],[id*="widget"],[class*="related"],[id*="related"],[class*="share"],[id*="share"]')
       .forEach(el => el.remove());
     if (!main) root.querySelectorAll('header').forEach(el => el.remove());
+    // a menu built from plain <div>s: a "Write for us" link on every page is not the page's own invitation.
+    // Links standing alone (menu items, link lists) go; a link inside a sentence ("read our <a>guidelines</a>") stays.
+    const len = el => (el.textContent || '').replace(/\s+/g, '').length;
+    root.querySelectorAll('a').forEach(a => {
+      const p = a.parentElement;
+      if (!p) return;
+      const own = len(p) - [...p.querySelectorAll('a')].reduce((n, x) => n + len(x), 0);
+      if (own < 15) a.remove();
+    });
     return texts(root).spaced;
   }
 
@@ -1076,13 +1162,10 @@ const CDF = (() => {
     const raw = (html.length > RAW_MAX ? html.slice(0, RAW_MAX) : html).replace(/\\\//g, '/').replace(/\\u0040/gi, '@').replace(/\\u002f/gi, '/');
     const root = doc.documentElement, links = [];
     const visibleText = texts(doc.body);
-    const pageKeywordEvidence = [
-      ['page URL', matchingPageUrlKeywords(S, pageUrl)],
-      ['page title', doc.title || ''],
-      ['page content', keywordPageText(doc)]
-    ].flatMap(([matchedIn, text]) => (matchedIn === 'page URL' ? text : matchingPageKeywords(S, text, matchedIn === 'page content'))
-      .map(keyword => ({ keyword, sourceUrl: pageUrl, matchedIn })));
-    S.currentKeywordEvidence = pageKeywordEvidence;
+    // keyword emails come only from a real guest-post page, and only from its own content (not its footer)
+    S.currentKeywordEvidence = guestPageEvidence(S, doc, pageUrl, ((root && root.getAttribute && root.getAttribute('lang')) || '').toLowerCase());
+    const located = locateEmails(doc);
+    S.pageMain = located.main; S.pageBodyLen = located.bodyLen; S.pageHasBoiler = located.hasBoiler;
     S.keywordPageEvidence.set(ukey(pageUrl), inheritedKeywordEvidence);
     const domEmailContexts = emailContexts(doc.body);
     S.emailContexts = new Map(domEmailContexts);
@@ -1233,8 +1316,13 @@ const CDF = (() => {
       if (!JS_HINT.test(code.slice(0, 120000))) continue;
       const small = code.length < 3000 && /mailto/i.test(code);
       let ctx = null;
-      for (const s of jsStrings(code)) emailsIn(s, (x, a) =>
-        addEmail(S, x, small || /mailto:\s*$/i.test(s.slice(Math.max(0, a - 12), a)) ? 3 : 1, ctx == null ? (ctx = emailElementContext(el)) : ctx));
+      // code in the page's content (not in <head>, not in the footer / header / menu) writes a content email
+      const inContent = !!el.closest('body') && !boilerOf(el, S.pageBodyLen || 1);
+      for (const s of jsStrings(code)) emailsIn(s, (x, a) => {
+        const e = cleanEmail(x);
+        if (e && inContent) S.pageMain.add(e);
+        addEmail(S, x, small || /mailto:\s*$/i.test(s.slice(Math.max(0, a - 12), a)) ? 3 : 1, ctx == null ? (ctx = emailElementContext(el)) : ctx);
+      });
     }
 
     // -- 2) Structured data: JSON-LD, microdata, meta tags, rel=me
@@ -2121,6 +2209,15 @@ const CDF = (() => {
   const uniq = a => [...new Set(a)];
 
   function finalize(S, ms, mode) {
+    // A guest-post page without header / footer markup can't say where its email sits: if the same email is
+    // also on 2+ other pages (not guest-post pages), it is the site's footer / sidebar address, not the
+    // guest-post contact
+    for (const e of S.kwUnsure || []) {
+      if (S.kwSure && S.kwSure.has(e)) continue;
+      const kwPages = new Set((S.keywordEmailEvidence.get(e) || new Map()).keys());
+      const others = [...(S.emailEvidence.get(e) || new Map()).keys()].filter(u => !kwPages.has(u)).length;
+      if (others >= 2) { S.keywordEmails.delete(e); S.keywordEmailEvidence.delete(e); S.keywordEmailMain.delete(e); }
+    }
     const { hi, lo } = shownEmails(S);
     const noMx = [...new Set(hi.concat(lo).filter(x => x[1].noMx).map(x => x[0].slice(x[0].indexOf('@') + 1)))];
     const nums = [...S.phones];
@@ -2404,5 +2501,5 @@ const CDF = (() => {
     return { html: document.documentElement.outerHTML + '<div>' + extra.join('') + '</div>', url: location.href };
   }
 
-  return { scan, extractPage, isBlocked, score, MODES, WORKERS, SOC_KEYS, hasContacts, hasLinks, statusOf, chromeRenderer, mxChecker, setFetch, version: '3.8.11' };
+  return { scan, extractPage, isBlocked, score, MODES, WORKERS, SOC_KEYS, hasContacts, hasLinks, statusOf, chromeRenderer, mxChecker, setFetch, version: '3.8.12' };
 })();

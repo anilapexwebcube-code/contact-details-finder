@@ -552,10 +552,10 @@ function emailChips(td, r) {
     item.appendChild(label);
     td.appendChild(item);
   };
-  // Order: Best email, then keyword emails matched in the page URL (dark green), then in the page title/content
+  // Order: Best email, then emails on a guest-post page by its title / heading (dark green), then by its content
   // (light green), then the rest; low-confidence ones after main ones within each group. Stable within a group.
   const group = email => email === r.bestEmail ? 0
-    : { url: 1, content: 2 }[keywordEmailMatchType(r, email)] || 3;
+    : { title: 1, content: 2 }[keywordEmailMatchType(r, email)] || 3;
   (r.emails || []).map(email => [email, false]).concat((r.emailsLow || []).map(email => [email, true]))
     .map((x, i) => [x, group(x[0]) * 2 + (x[1] ? 1 : 0), i])
     .sort((a, b) => a[1] - b[1] || a[2] - b[2])
@@ -628,28 +628,32 @@ function setSrc(el, label, value, urls, r, note, copy, prio, evidence) {
 }
 // Email priority: highlight the best email of the row, dim the weak ones (r.emailRank comes from the engine)
 const prioOf = (r, v) => { const k = r.emailRank && r.emailRank[v]; return k ? { s: k.s, pro: k.pro || [], con: k.con || [], best: v === r.bestEmail } : null; };
+// Keyword emails come only from guest-post pages, and only when the email is in the page's own content (not its
+// header / footer / menu). 'title': the page's title or main heading is the guest-post invite ("Write for Us") -
+// dark green; 'content': the page's text invites guest posts - light green. A keyword in the page URL counts for
+// nothing (older saved runs may still carry 'page URL' matches: ignored).
 function keywordEmailMatchType(r, email) {
   const sourceUrls = new Set(((r.emailEvidence && r.emailEvidence[email]) || []).map(page => page.url).filter(Boolean));
   if (!sourceUrls.size) return '';
-  let urlMatch = false, pageTextMatch = false;
+  let titleMatch = false, contentMatch = false;
   ((r.keywordEmailEvidence && r.keywordEmailEvidence[email]) || []).forEach(page => {
     if (!sourceUrls.has(page.url)) return;
     (page.matches || []).forEach(match => {
       if (match.sourceUrl !== page.url) return;
-      if (match.matchedIn === 'page URL') urlMatch = true;
-      else if (match.matchedIn === 'page title' || match.matchedIn === 'page content') pageTextMatch = true;
+      if (match.matchedIn === 'page title') titleMatch = true;
+      else if (match.matchedIn === 'page content') contentMatch = true;
     });
   });
-  return urlMatch ? 'url' : pageTextMatch ? 'content' : '';
+  return titleMatch ? 'title' : contentMatch ? 'content' : '';
 }
 function markEmailPriority(td, r) {
   td.querySelectorAll('.chip').forEach(c => {
     const matchType = keywordEmailMatchType(r, c.textContent);
     if (matchType) {
-      const urlMatch = matchType === 'url';
-      c.classList.add(urlMatch ? 'chip-keyword-url-match' : 'chip-keyword-content-match');
+      const titleMatch = matchType === 'title';
+      c.classList.add(titleMatch ? 'chip-keyword-url-match' : 'chip-keyword-content-match');
       const note = chipNote(c);
-      const matchLabel = urlMatch ? 'Page URL keyword match (dark green)' : 'Page title/content keyword match (light green)';
+      const matchLabel = titleMatch ? 'On a guest-post page - page title / heading (dark green)' : 'On a guest-post page - page content (light green)';
       c.title = [note, matchLabel].filter(Boolean).join(' · ') +
         ' · click to copy: ' + c.textContent;
     }
@@ -661,11 +665,10 @@ function markEmailPriority(td, r) {
 }
 const chipNote = c => { const t = c.getAttribute('title') || ''; return /^Click to copy/i.test(t) ? '' : t.replace(/\s*·\s*click to copy:.*$/i, ''); };
 // The keyword(s) behind a green email, the way the chip colour says it:
-// - dark green (a source page's URL has the keyword): no keyword list - the keyword is shown on that source
-//   page row instead (urlKeywords);
-// - light green (keyword in a source page's title / content): at most 2 keywords - one row per keyword, the
-//   most telling first: in the page title before the content, a full phrase ("write for us") before a lone word
-//   ("contribute"), the user's keyword order last;
+// - dark green (a source page's title / heading is the guest-post invite): no keyword list - the keyword is
+//   shown on that source page row instead (pageKeywords);
+// - light green (a source page's content invites guest posts): at most 2 keywords - one row per keyword, a full
+//   phrase ("write for us") before a lone word ("contribute"), the user's keyword order last;
 // - not green: nothing.
 const MAX_POPUP_KEYWORDS = 2;
 function emailKeywordInfo(r, email, sourceUrls) {
@@ -677,24 +680,23 @@ function emailKeywordInfo(r, email, sourceUrls) {
       if (m.keyword && m.sourceUrl === page.url && onSource(page.url)) matches.push({ keyword: m.keyword, where: m.matchedIn || '', url: page.url });
     });
   });
-  const urlKeywords = matches.filter(m => m.where === 'page URL');
   const type = keywordEmailMatchType(r, email);
-  if (type !== 'content') return { keywords: [], urlKeywords: type === 'url' ? urlKeywords : [] };
+  if (type === 'title') return { keywords: [], pageKeywords: matches.filter(m => m.where === 'page title') };
+  if (type !== 'content') return { keywords: [], pageKeywords: [] };
   const order = (cur && Array.isArray(cur.pageKeywords) ? cur.pageKeywords : DEFAULT_CONTACT_KEYWORDS).map(k => String(k).toLowerCase());
-  const rank = m => (m.where === 'page title' ? 0 : 10) + (/\s/.test(m.keyword.trim()) ? 0 : 5) +
-    Math.min(4, (order.indexOf(m.keyword.toLowerCase()) + 1 || 40) / 10);
+  const rank = m => (/\s/.test(m.keyword.trim()) ? 0 : 5) + Math.min(4, (order.indexOf(m.keyword.toLowerCase()) + 1 || 40) / 10);
   const seen = new Set(), keywords = [];
-  matches.filter(m => /^page (title|content)$/.test(m.where)).sort((a, b) => rank(a) - rank(b)).forEach(m => {
+  matches.filter(m => m.where === 'page content').sort((a, b) => rank(a) - rank(b)).forEach(m => {
     const k = m.keyword.toLowerCase();
     if (seen.has(k) || keywords.length >= MAX_POPUP_KEYWORDS) return;
     seen.add(k); keywords.push(m);
   });
-  return { keywords, urlKeywords: [] };
+  return { keywords, pageKeywords: [] };
 }
-// Source pages: Home, the contact page, the keyword pages, then the rest
-function orderEmailSources(urls, urlKeywords, contactPage) {
+// Source pages: Home, the contact page, the guest-post pages, then the rest
+function orderEmailSources(urls, pageKeywords, contactPage) {
   const strip = u => String(u || '').replace(/\/$/, '');
-  const kw = new Set((urlKeywords || []).map(k => strip(k.url)));
+  const kw = new Set((pageKeywords || []).map(k => strip(k.url)));
   const w = u => { try { const p = new URL(u).pathname; if (p === '/') return 0; } catch (e) {} return strip(u) === strip(contactPage) ? 1 : kw.has(strip(u)) ? 2 : 3; };
   return urls.map((u, i) => [u, i]).sort((a, b) => w(a[0]) - w(b[0]) || a[1] - b[1]).map(x => x[0]);
 }
@@ -709,8 +711,8 @@ function attachEmailInfo(tr, r) {
     const urls = evidenceUrls.length ? evidenceUrls : (S['email|' + v] || []);
     const prio = prioOf(r, v);
     const note = urls.length ? '' : 'No source page URL available.';
-    const { keywords, urlKeywords } = emailKeywordInfo(r, v, urls);
-    b.dataset.src = JSON.stringify({ label: 'Email', value: v, urls: orderEmailSources(urls, urlKeywords, r.contactPage), cp: r.contactPage || '', note, copy: false, prio, evidence, keywords, urlKeywords });
+    const { keywords, pageKeywords } = emailKeywordInfo(r, v, urls);
+    b.dataset.src = JSON.stringify({ label: 'Email', value: v, urls: orderEmailSources(urls, pageKeywords, r.contactPage), cp: r.contactPage || '', note, copy: false, prio, evidence, keywords, pageKeywords });
     b.setAttribute('aria-label', 'Why this email? Show details for ' + v);
   });
 }
@@ -775,7 +777,7 @@ const srcPop = (() => {
         : (d.urls.length > 1 ? `Found on ${d.urls.length} pages` : 'Found on this page'));
     // a footer email is on every page: the popup lists the important pages and says how many more there are
     const MAX_SOURCE_ROWS = 6;
-    const urlKw = Array.isArray(d.urlKeywords) ? d.urlKeywords : [];
+    const urlKw = Array.isArray(d.pageKeywords) ? d.pageKeywords : [];
     d.urls.slice(0, MAX_SOURCE_ROWS).forEach(u => {
       const row = document.createElement(isHttp(u) ? 'a' : 'div');
       row.className = 'sp-url' + (isEmailSource ? ' sp-url-email' : '');
@@ -783,7 +785,7 @@ const srcPop = (() => {
       const rowKeywords = isEmailSource ? [...new Set(urlKw.filter(k => typeof k.url === 'string' && same(k.url, u)).map(k => k.keyword))] : [];
       if (rowKeywords.length) {
         row.classList.add('sp-url-keyword-match');
-        row.title = 'This page URL matched the keyword: ' + rowKeywords.join(', ');
+        row.title = 'Guest-post page - its title / heading has: ' + rowKeywords.join(', ');
       }
       const tag = (() => {
         try {
