@@ -1,5 +1,5 @@
 /* ==========================================================================
-   CONTACT DETAILS FINDER PRO - EXTRACTION ENGINE (v3.8.16)
+   CONTACT DETAILS FINDER PRO - EXTRACTION ENGINE (v3.8.17)
    Fetch crawler + extractors + background-tab renderer. No UI code lives here,
    so the same file runs in the extension page and in the Node benchmark (bench/).
    Needs globals: fetch, DOMParser, libphonenumber (vendor/), CDF_TLDS (tlds.js)
@@ -743,6 +743,11 @@ const CDF = (() => {
     // a keyword email: on a guest-post page AND in that page's own content (a footer / header / menu email is on
     // every page). A page without any header / footer markup can't tell - finalize() checks those across pages.
     const onGuestPage = !!(S.currentKeywordEvidence && S.currentKeywordEvidence.length && S.pageMain && S.pageMain.has(e));
+    // pages that show this email in their own content (not only in the header / footer / menu)
+    if (S.pageMain && S.pageMain.has(e)) {
+      const mp = S.emailMainPages || (S.emailMainPages = new Map());
+      (mp.get(e) || mp.set(e, new Set()).get(e)).add(S.curUrl);
+    }
     if (onGuestPage) {
       (S.pageHasBoiler ? (S.kwSure || (S.kwSure = new Set())) : (S.kwUnsure || (S.kwUnsure = new Set()))).add(e);
       S.keywordEmails.add(e);
@@ -2347,6 +2352,21 @@ const CDF = (() => {
     r.keywordEmails = [...S.keywordEmails].filter(email => visibleEmails.has(email));
     // 2 = guest-post page rule (v3.8.12): results saved before it marked emails by URL / any keyword on the page
     r.keywordRule = 2;
+    // Keyword-URL pages without an email of their own (/guest-posting-services/ on vefogix.com): the email is on
+    // that page only in its header / footer / menu. Shown as a blue (?) - the team may want to look at the page.
+    r.keywordUrlPages = {};
+    // pages that show any email in their own content (redeagle.tech/blog/write-for-us has editorial@ - not blue)
+    const pagesWithEmail = new Set();
+    for (const [e, set] of S.emailMainPages || []) if (visibleEmails.has(e) || cleanEmail(e)) set.forEach(u => pagesWithEmail.add(u));
+    if (S.pageKeywords.length) for (const email of visibleEmails) {
+      const list = [];
+      for (const url of (S.emailEvidence.get(email) || new Map()).keys()) {
+        if (pagesWithEmail.has(url)) continue;
+        const kw = matchingPageUrlKeywords(S, url);
+        if (kw.length) list.push({ url, keywords: kw.slice(0, 2) });
+      }
+      if (list.length) r.keywordUrlPages[email] = list.slice(0, 30);
+    }
     r.keywordEmailEvidence = {};
     for (const [email, pages] of S.keywordEmailEvidence) {
       if (!visibleEmails.has(email)) continue;
@@ -2595,5 +2615,5 @@ const CDF = (() => {
     return { html: document.documentElement.outerHTML + '<div>' + extra.join('') + '</div>', url: location.href };
   }
 
-  return { scan, extractPage, isBlocked, score, MODES, WORKERS, SOC_KEYS, hasContacts, hasLinks, statusOf, chromeRenderer, mxChecker, setFetch, version: '3.8.16' };
+  return { scan, extractPage, isBlocked, score, MODES, WORKERS, SOC_KEYS, hasContacts, hasLinks, statusOf, chromeRenderer, mxChecker, setFetch, version: '3.8.17' };
 })();

@@ -300,7 +300,7 @@ function effectiveResult(raw) {
   ['emails', 'emailsLow', 'phones', 'phonesLow', 'whatsapp', 'keywordEmails', 'noMx'].forEach(key => {
     r[key] = Array.isArray(raw[key]) ? raw[key].slice() : [];
   });
-  ['emailLabels', 'emailRank', 'emailEvidence', 'keywordEmailEvidence', 'sources'].forEach(key => {
+  ['emailLabels', 'emailRank', 'emailEvidence', 'keywordEmailEvidence', 'keywordUrlPages', 'sources'].forEach(key => {
     r[key] = Object.assign({}, raw[key] || {});
   });
   // Results scanned before v3.8.12 marked keyword emails by a keyword in a page URL or anywhere on a page (a footer
@@ -312,7 +312,7 @@ function effectiveResult(raw) {
   const removed = new Set((edit.removedEmails || []).map(email => String(email).toLowerCase()));
   r.emails = r.emails.filter(email => !removed.has(email.toLowerCase()));
   r.emailsLow = r.emailsLow.filter(email => !removed.has(email.toLowerCase()));
-  [r.emailLabels, r.emailRank, r.emailEvidence, r.keywordEmailEvidence, r.sources].forEach(map => {
+  [r.emailLabels, r.emailRank, r.emailEvidence, r.keywordEmailEvidence, r.keywordUrlPages, r.sources].forEach(map => {
     Object.keys(map).forEach(key => {
       if (removed.has(key.toLowerCase().replace(/^email\|/, ''))) delete map[key];
     });
@@ -704,6 +704,16 @@ function orderEmailSources(urls, pageKeywords, contactPage) {
   const w = u => { try { const p = new URL(u).pathname; if (p === '/') return 0; } catch (e) {} return strip(u) === strip(contactPage) ? 1 : kw.has(strip(u)) ? 2 : 3; };
   return urls.map((u, i) => [u, i]).sort((a, b) => w(a[0]) - w(b[0]) || a[1] - b[1]).map(x => x[0]);
 }
+// Source pages with a keyword in their address (/guest-posting-services/) where this email sits only in the
+// header / footer / menu - the page has no email of its own (engine: r.keywordUrlPages). Not for green emails.
+function keywordUrlOnlyPages(r, email, sourceUrls) {
+  if (keywordEmailMatchType(r, email)) return [];
+  const strip = u => String(u || '').replace(/\/$/, '');
+  const sources = new Set((sourceUrls || []).map(strip));
+  return ((r.keywordUrlPages && r.keywordUrlPages[email]) || [])
+    .filter(p => p && typeof p.url === 'string' && sources.has(strip(p.url)))
+    .map(p => ({ url: p.url, keyword: (p.keywords || [])[0] || '', keywords: p.keywords || [] }));
+}
 // Emails: the details popup opens from the small (?) button next to the email, so the email itself stays a plain click-to-copy chip
 function attachEmailInfo(tr, r) {
   const S = r.sources || {};
@@ -716,8 +726,12 @@ function attachEmailInfo(tr, r) {
     const prio = prioOf(r, v);
     const note = urls.length ? '' : 'No source page URL available.';
     const { keywords, pageKeywords } = emailKeywordInfo(r, v, urls);
-    b.dataset.src = JSON.stringify({ label: 'Email', value: v, urls: orderEmailSources(urls, pageKeywords, r.contactPage), cp: r.contactPage || '', note, copy: false, prio, evidence, keywords, pageKeywords });
-    b.setAttribute('aria-label', 'Why this email? Show details for ' + v);
+    // blue (?): pages with a keyword in their address show this email only in their header / footer (not for a
+    // green email - its guest-post page already says more)
+    const kwUrlPages = keywordUrlOnlyPages(r, v, urls);
+    b.classList.toggle('info-btn-kwurl', kwUrlPages.length > 0);
+    b.dataset.src = JSON.stringify({ label: 'Email', value: v, urls: orderEmailSources(urls, pageKeywords.concat(kwUrlPages), r.contactPage), cp: r.contactPage || '', note, copy: false, prio, evidence, keywords, pageKeywords, kwUrlPages });
+    b.setAttribute('aria-label', (kwUrlPages.length ? 'Keyword pages without their own email. ' : '') + 'Why this email? Show details for ' + v);
   });
 }
 function attachSources(tr, r) {
@@ -782,14 +796,20 @@ const srcPop = (() => {
     // a footer email is on every page: the popup lists the important pages and says how many more there are
     const MAX_SOURCE_ROWS = 6;
     const urlKw = Array.isArray(d.pageKeywords) ? d.pageKeywords : [];
+    const kwUrl = isEmailSource && Array.isArray(d.kwUrlPages) ? d.kwUrlPages : [];
+    if (kwUrl.length) add('sp-note sp-kwurl-note', `Blue: ${kwUrl.length > 1 ? kwUrl.length + ' pages have' : '1 page has'} your keyword in the address but no email of its own - this email is only in the page's header / footer. Check by hand.`);
     d.urls.slice(0, MAX_SOURCE_ROWS).forEach(u => {
       const row = document.createElement(isHttp(u) ? 'a' : 'div');
       row.className = 'sp-url' + (isEmailSource ? ' sp-url-email' : '');
       if (isHttp(u)) { row.href = u; row.target = '_blank'; row.rel = 'noopener noreferrer'; }
-      const rowKeywords = isEmailSource ? [...new Set(urlKw.filter(k => typeof k.url === 'string' && same(k.url, u)).map(k => k.keyword))] : [];
+      let rowKeywords = isEmailSource ? [...new Set(urlKw.filter(k => typeof k.url === 'string' && same(k.url, u)).map(k => k.keyword))] : [];
+      const rowKwUrl = rowKeywords.length ? [] : [...new Set(kwUrl.filter(k => same(k.url, u)).flatMap(k => k.keywords || []))];
       if (rowKeywords.length) {
         row.classList.add('sp-url-keyword-match');
         row.title = 'Guest-post page - its title / heading has: ' + rowKeywords.join(', ');
+      } else if (rowKwUrl.length) {
+        row.classList.add('sp-url-kwurl');
+        row.title = 'Keyword in the page address (' + rowKwUrl.join(', ') + '), but the page has no email of its own - this email is only in its header / footer';
       }
       const tag = (() => {
         try {
@@ -809,10 +829,11 @@ const srcPop = (() => {
         row.appendChild(b);
       }
       const s = document.createElement('span'); s.className = 'sp-path'; s.textContent = short(u); row.appendChild(s);
-      if (rowKeywords.length) {
+      if (rowKeywords.length || rowKwUrl.length) {
+        const words = rowKeywords.length ? rowKeywords : rowKwUrl;
         const k = document.createElement('span');
-        k.className = 'sp-kw-word sp-kw-url sp-row-kw';
-        k.textContent = '“' + rowKeywords[0] + '”' + (rowKeywords.length > 1 ? ' +' + (rowKeywords.length - 1) : '');
+        k.className = 'sp-kw-word sp-row-kw ' + (rowKeywords.length ? 'sp-kw-url' : 'sp-kw-blue');
+        k.textContent = '“' + words[0] + '”' + (words.length > 1 ? ' +' + (words.length - 1) : '');
         row.appendChild(k);
       }
       el.appendChild(row);
@@ -882,11 +903,42 @@ function renderForm(td, r) {
   if (note && (st === 'Yes' || st === 'Likely')) { const n = document.createElement('div'); n.className = 'form-note'; n.textContent = note.replace(/ \(built by JavaScript.*$/, ''); td.appendChild(n); }
 }
 
+// Unreachable: a short reason under the status (the full one stays in Notes and on hover)
+function unreachableReason(notes) {
+  const n = String(notes || '').split(' · ')[0];
+  if (!n) return '';
+  const vpn = (/try again with a VPN in ([^;.]+)/.exec(n) || [])[1];
+  const rules = [
+    [/^Bot protection/i, 'Bot protection'],
+    [/^Domain does not exist/i, 'Domain does not exist'],
+    [/does not answer from your (?:network|location)/i, vpn ? `No answer from your country - try a VPN in ${vpn}` : 'No answer from your country - try a VPN'],
+    [/connection was refused or the secure/i, 'Connection / SSL error'],
+    [/^Access refused \(HTTP (\d+)\)/i, m => `Access refused (HTTP ${m[1]})`],
+    [/^No website at this address \(HTTP (\d+)\)/i, m => `No homepage (HTTP ${m[1]})`],
+    [/^Server error \(HTTP (\d+)\)/i, m => `Server error (HTTP ${m[1]})`],
+    [/^Site redirected to (\S+)/i, m => 'Redirects to ' + m[1]],
+    [/^Redirect blocked/i, 'Redirect blocked'],
+    [/^Timed out/i, vpn ? `Timed out - try a VPN in ${vpn}` : 'Timed out'],
+    [/^Site did not respond/i, 'No response'],
+    [/^Connection failed/i, 'Connection failed'],
+  ];
+  for (const [re, text] of rules) { const m = re.exec(n); if (m) return typeof text === 'function' ? text(m) : text; }
+  return n.length > 60 ? n.slice(0, 57) + '...' : n;
+}
+
 function fill(tr, r) {
   r = effectiveResult(r);
   if (!r) return;
   tr._result = r;
   pill(tr.cells[1], r.status);
+  const why = r.status === 'Unreachable' ? unreachableReason(r.notes) : '';
+  if (why) {
+    const w = document.createElement('div');
+    w.className = 'status-reason';
+    w.textContent = why;
+    w.title = r.notes;
+    tr.cells[1].appendChild(w);
+  }
   emailChips(tr.cells[2], r);
   markEmailPriority(tr.cells[2], r);
   chips(tr.cells[5], r.phones, 'phone', r.phonesLow || []);

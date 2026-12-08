@@ -3505,3 +3505,69 @@ dialog.confirm-dialog {
   border-color: var(--color-danger);
   background: rgba(244, 63, 94, .2);
 }
+/* ---- Unreachable: short reason under the status pill ---- */
+.status-reason {
+  margin-top: 5px;
+  max-width: 160px;
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--color-danger);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  cursor: help;
+}
+
+/* ---- Blue (?): keyword-URL pages that have no email of their own ---- */
+.info-btn.info-btn-kwurl {
+  color: #fff;
+  background: #2563eb;
+  border-color: #2563eb;
+}
+
+.info-btn.info-btn-kwurl:hover,
+.info-btn.info-btn-kwurl:focus-visible {
+  color: #fff;
+  background: #1d4ed8;
+  border-color: #1d4ed8;
+}
+
+#src-pop .sp-url-kwurl {
+  background: #172554;
+  color: #dbeafe;
+  box-shadow: inset 3px 0 #3b82f6;
+}
+
+#src-pop a.sp-url-kwurl:hover {
+  background: #1e3a8a;
+  color: #eff6ff;
+}
+
+[data-theme="light"] #src-pop .sp-url-kwurl {
+  background: #dbeafe;
+  color: #1e3a8a;
+}
+
+[data-theme="light"] #src-pop a.sp-url-kwurl:hover {
+  background: #bfdbfe;
+  color: #172554;
+}
+
+#src-pop .sp-kw-word.sp-kw-blue {
+  border-color: #3b82f6;
+  background: #1e3a8a;
+  color: #dbeafe;
+}
+
+[data-theme="light"] #src-pop .sp-kw-word.sp-kw-blue {
+  border-color: #2563eb;
+  background: #2563eb;
+  color: #fff;
+}
+
+#src-pop .sp-kwurl-note {
+  color: #60a5fa;
+}
+
+[data-theme="light"] #src-pop .sp-kwurl-note {
+  color: #1d4ed8;
+}
