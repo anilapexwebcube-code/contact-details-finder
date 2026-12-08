@@ -1,5 +1,5 @@
 /* ==========================================================================
-   CONTACT DETAILS FINDER PRO - EXTRACTION ENGINE (v3.8.14)
+   CONTACT DETAILS FINDER PRO - EXTRACTION ENGINE (v3.8.15)
    Fetch crawler + extractors + background-tab renderer. No UI code lives here,
    so the same file runs in the extension page and in the Node benchmark (bench/).
    Needs globals: fetch, DOMParser, libphonenumber (vendor/), CDF_TLDS (tlds.js)
@@ -585,6 +585,12 @@ const CDF = (() => {
     decodeURIComponent: s => decodeURIComponent(s), decodeURI: s => decodeURI(s),
     atob: s => (/^[A-Za-z0-9+/=\s]{4,4000}$/.test(s) && typeof atob === 'function' ? atob(s.replace(/\s+/g, '')) : null),
   };
+  // ROT13 ("vasb@fvgr.pbz" = "info@site.com"): an email counts only if its encoded form is not a valid email
+  // itself, so a real address is never read the second way
+  const ROT13 = s => s.replace(/[a-z]/gi, c => { const b = c <= 'Z' ? 65 : 97; return String.fromCharCode((c.charCodeAt(0) - b + 13) % 26 + b); });
+  function rot13Emails(s, fn) {
+    emailsIn(ROT13(s), x => { const e = cleanEmail(x); if (e && !cleanEmail(ROT13(x))) fn(e); });
+  }
   function jsStrings(text) {
     const T = jsTokens(text), vars = new Map(), found = [];
     const is = (i, v) => T[i] && T[i].k === 'p' && T[i].v === v;
@@ -1024,6 +1030,16 @@ const CDF = (() => {
 
   // "tight" = plain textContent (keeps obfuscations like info<span>@</span>acme.com together);
   // "spaced" = a space around every element (stops "info@acme.com"+"Call" -> "info@acme.comCall")
+  // Junk hidden inside an email so bots read it wrong: team<span style="display:none">null</span>@site.com
+  // shows "team@site.com" but the text is "teamnull@site.com". A short hidden bit with no "@" is skipped; a hidden
+  // email (shown by a click) and larger hidden blocks are still read.
+  const HIDDEN_STYLE = /(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)\s*(?:!important\s*)?(?:;|$)/i;
+  function junkHidden(el) {
+    if (!el.getAttribute) return false;
+    if (!HIDDEN_STYLE.test(el.getAttribute('style') || '') && !el.hasAttribute('hidden')) return false;
+    const t = el.textContent || '';
+    return t.length <= 40 && !/@|＠|[\[\(]\s*at\s*[\]\)]/i.test(t);
+  }
   function texts(root) {
     const tight = [], spaced = [];
     const walk = (n, depth) => {
@@ -1032,7 +1048,7 @@ const CDF = (() => {
         if (c.nodeType === 3) { tight.push(c.data); spaced.push(c.data); }
         else if (c.nodeType === 1) {
           const tag = (c.localName || c.tagName || '').toLowerCase();
-          if (SKIP_TAGS.has(tag)) continue;
+          if (SKIP_TAGS.has(tag) || junkHidden(c)) continue;
           const block = BLOCK_TAGS.has(tag);
           spaced.push(block ? '\n' : ' '); if (block) tight.push('\n');
           walk(c, depth + 1);
@@ -1327,6 +1343,19 @@ const CDF = (() => {
       const r = [...(e.textContent || '')].reverse().join('');
       emailsIn(r, x => addEmail(S, x, 2, emailElementContext(e)));
     });
+    // ROT13 in a data attribute (WordPress email-encoder plugins: data-enc-email="vasb[at]fvgr.pbz"); the
+    // address is put in at runtime
+    let nEl = 0;
+    for (const el of doc.querySelectorAll('body *')) {
+      if (++nEl > 30000) break;
+      for (const at of el.attributes || []) {
+        if (!/^data-/i.test(at.name) || at.value.length > 300 || !/@|＠|[\[\(]\s*at\s*[\]\)]/i.test(at.value)) continue;
+        rot13Emails(fixAt(at.value), e => {
+          if (!boilerOf(el, S.pageBodyLen || 1)) S.pageMain.add(e);
+          addEmail(S, e, 3, emailElementContext(el));
+        });
+      }
+    }
     for (const m of raw.matchAll(/atob\(\s*["']([A-Za-z0-9+\/=]{12,})["']\s*\)/g)) {
       try { emailsIn(atob(m[1]), x => addEmail(S, x, 1)); } catch (x) {}
     }
@@ -1335,6 +1364,7 @@ const CDF = (() => {
     // document.write(parain + '@' + marin) - www.medchem.be), arrays joined with '@', char codes, reversed
     // strings, \x40 escapes (see jsStrings). Inline scripts, javascript: links and on* handlers are read.
     // When the same code writes a mailto: link, visitors see a normal email link.
+    const ROT_HINT = /rot_?13|charCodeAt\s*\([^)]*\)\s*[+-]\s*13\b|[+-]\s*13\s*\)\s*%\s*26|\?\s*c\s*:\s*c\s*-\s*26/i;
     const JS_HINT = /@|\\x40|\\u0040|\\u\{40\}|&#0*64;|&#x40;|&commat;|%40|fromCharCode|reverse\s*\(|unescape\s*\(|decodeURI(?:Component)?\s*\(|atob\s*\(/i;
     const jsSources = [];
     doc.querySelectorAll('script:not([src])').forEach(sc => {
@@ -1346,7 +1376,7 @@ const CDF = (() => {
     doc.querySelectorAll('[data-cdf-onclick],[data-cdf-onmouseover],[data-cdf-onload],[data-cdf-onfocus]').forEach(el =>
       ['onclick', 'onmouseover', 'onload', 'onfocus'].forEach(h => { const v = el.getAttribute('data-cdf-' + h); if (v) jsSources.push([v, el]); }));
     for (const [code, el] of jsSources) {
-      if (!JS_HINT.test(code.slice(0, 120000))) continue;
+      if (!JS_HINT.test(code.slice(0, 120000)) && !ROT_HINT.test(code.slice(0, 120000))) continue;
       const small = code.length < 3000 && /mailto/i.test(code);
       let ctx = null;
       // code in the page's content (not in <head>, not in the footer / header / menu) writes a content email
@@ -1356,6 +1386,14 @@ const CDF = (() => {
         if (e && inContent) S.pageMain.add(e);
         addEmail(S, x, small || /mailto:\s*$/i.test(s.slice(Math.max(0, a - 12), a)) ? 3 : 1, ctx == null ? (ctx = emailElementContext(el)) : ctx);
       });
+      // a script that decodes ROT13 ('vasb@fvgr.pbz'.replace(/[a-z]/gi, c => ... charCodeAt(0) + 13 ...))
+      if (ROT_HINT.test(code)) for (const t of jsTokens(code)) {
+        if (t.k !== 's' || t.v.length > 300 || !/@|[\[\(]\s*at\s*[\]\)]/i.test(t.v)) continue;
+        rot13Emails(fixAt(t.v), e => {
+          if (inContent) S.pageMain.add(e);
+          addEmail(S, e, /mailto/i.test(code) ? 3 : 2, ctx == null ? (ctx = emailElementContext(el)) : ctx);
+        });
+      }
     }
 
     // -- 2) Structured data: JSON-LD, microdata, meta tags, rel=me
@@ -2536,5 +2574,5 @@ const CDF = (() => {
     return { html: document.documentElement.outerHTML + '<div>' + extra.join('') + '</div>', url: location.href };
   }
 
-  return { scan, extractPage, isBlocked, score, MODES, WORKERS, SOC_KEYS, hasContacts, hasLinks, statusOf, chromeRenderer, mxChecker, setFetch, version: '3.8.14' };
+  return { scan, extractPage, isBlocked, score, MODES, WORKERS, SOC_KEYS, hasContacts, hasLinks, statusOf, chromeRenderer, mxChecker, setFetch, version: '3.8.15' };
 })();
