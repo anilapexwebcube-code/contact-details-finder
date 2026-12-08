@@ -303,6 +303,10 @@ function effectiveResult(raw) {
   ['emailLabels', 'emailRank', 'emailEvidence', 'keywordEmailEvidence', 'sources'].forEach(key => {
     r[key] = Object.assign({}, raw[key] || {});
   });
+  // Results scanned before v3.8.12 marked keyword emails by a keyword in a page URL or anywhere on a page (a footer
+  // email on every "guest post" page turned green). They are shown without keyword marking; a rescan marks them by
+  // the guest-post page rule.
+  if (raw.keywordRule !== 2) { r.keywordEmails = []; r.keywordEmailEvidence = {}; }
   const edit = resultEditFor(raw.domain);
   r.deleted = !!edit.deleted;
   const removed = new Set((edit.removedEmails || []).map(email => String(email).toLowerCase()));

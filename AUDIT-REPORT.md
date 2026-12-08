@@ -371,3 +371,10 @@ Reported on www.vefogix.com: `nova@vefogix.com` sits in the site footer, so it i
   - makealivingwriting.com keeps only `editor@` (the guidelines page), tryforward.io only `info@tryforward.io` (in the page text);
   - techdogs, towardsanalytic, seeresponse, english-efl, petmedaily, bewrit unchanged.
   - All emails found are the same on all 17. Regression on 41 domains: 40 identical; sfrrj.umin.jp stopped answering during the run (timed out afterwards for both versions).
+
+### T2. v3.8.13 blog posts and old saved results
+
+- **Results saved before v3.8.12 kept their old green marking** (screenshot: `nova@vefogix.com` dark green, with "guest post" tags on Home, Contact, seller pages and a blog post, all from URL / title keyword hits). The app now shows keyword marking only for results scanned with the guest-post page rule (`keywordRule: 2`); older results show the emails without green until rescanned.
+- **Blog posts / articles are never guest-post pages**, whatever they say about guest posting: WordPress single-post pages, Article / BlogPosting structured data, dated addresses (`/2021/05/...`), `/blog/` or `/news/` slugs of 4+ words, long article slugs. The one exception is a post that is itself titled "Write for Us" / "Guest Post Guidelines" (some sites publish that page as a post).
+- Titles like "Write for Us: Read through our guidelines" are now read as "Write for Us" (split at the colon).
+- Checks: mocks 6/6 (plus a blog post "How to Write a Guest Post" with "we accept guest posts" and an author email - not green; a "Write for Us" page published as a BlogPosting - green). All 6 vefogix.com pages from the screenshot: not guest-post pages. Live: the write-for-us pages of makealivingwriting, seeresponse, english-efl, petmedaily, towardsanalytic, unboundb2b, gettingsmart, redeagle, tryforward, techdogs recognised; 17-blog keyword emails as in T.

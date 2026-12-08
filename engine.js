@@ -1,5 +1,5 @@
 /* ==========================================================================
-   CONTACT DETAILS FINDER PRO - EXTRACTION ENGINE (v3.8.12)
+   CONTACT DETAILS FINDER PRO - EXTRACTION ENGINE (v3.8.13)
    Fetch crawler + extractors + background-tab renderer. No UI code lives here,
    so the same file runs in the extension page and in the Node benchmark (bench/).
    Needs globals: fetch, DOMParser, libphonenumber (vendor/), CDF_TLDS (tlds.js)
@@ -1088,20 +1088,41 @@ const CDF = (() => {
   // mentions guest posts does not make a guest-post page.
   const HEAD_INTENT = /write (?:for|with) (?:us|me)|guidelines|submi(?:t|ssion)|contribut|become an? |guest (?:author|writer|blogger|contributor)s?|accepting|wanted|looking for (?:writers|authors|contributors)|pitch/i;
   const GUEST_INTENT = /\b(?:we(?:'re| are)? (?:now |currently |always |happily )?(?:accept(?:ing|s)?|welcom(?:e|es|ing)|publish(?:ing|es)?|(?:are )?looking for|open to)\b[^.!?]{0,40}\b(?:guest|contribut|submission|articles?|posts?|writers?|authors?|pitch)|(?:submit|send|email|pitch|share)(?: us)? (?:your|a) (?:guest|article|post|pitch|idea|story|draft|content|submission|topic)|(?:our|these|the) (?:guest[- ]post(?:ing)?|submission|contributor|contribution|editorial|writer'?s?|content|author) (?:guidelines|requirements|rules|policy|policies)|write (?:for|with) us|become an? (?:contributor|guest (?:author|writer|blogger|contributor))|accepting guest posts?|guest (?:posts?|articles?|contributions?|authors?|writers?) (?:are|is) welcome)/i;
+  // A blog post / news article: WordPress "single-post" body, Article / BlogPosting structured data, a dated
+  // /blog(s)/ or /news/ address, or a long article slug. (og:type "article" is not used: Yoast sets it on
+  // ordinary pages too.)
+  const ARTICLE_LD = /"@type"\s*:\s*\[?\s*"(?:BlogPosting|NewsArticle|Article|Posting|SocialMediaPosting|Report|TechArticle|LiveBlogPosting)"/;
+  function isArticlePage(doc, S, pageUrl) {
+    const bodyCls = (doc.body && doc.body.getAttribute('class')) || '';
+    if (/\b(?:single-post|single-format-|postid-|blog-post|article-page|news-article)\b/.test(bodyCls)) return true;
+    if ([...doc.querySelectorAll('script[type="application/ld+json"]')].some(s => ARTICLE_LD.test(s.textContent || ''))) return true;
+    let p = '';
+    try { p = decodeURIComponent(new URL(pageUrl).pathname).toLowerCase(); } catch (e) { return false; }
+    if (/\/(?:19|20)\d\d\/(?:\d\d?\/)?/.test(p)) return true; // /2021/05/my-trip/
+    const segs = p.split('/').filter(Boolean);
+    if (segs.length >= 2 && /^(?:blogs?|news|articles?|posts?|stories|insights|magazine|resources?\/blog)$/.test(segs[segs.length - 2]) &&
+      segs[segs.length - 1].split(/[-_]+/).length >= 4) return true; // /blog/how-to-pitch-a-guest-post
+    return !keywordPageUrlOk(S, pageUrl, 'x'); // a long slug that only mentions a keyword
+  }
   function guestPageEvidence(S, doc, pageUrl, lang) {
     if (!S.pageKeywords.length) return [];
-    const firstSeg = s => String(s || '').replace(/\s+/g, ' ').split(/\s[|\-–—:·»]\s|\s[|–—»]\s?/)[0].trim();
+    const firstSeg = s => String(s || '').replace(/\s+/g, ' ').split(/\s*[|:]\s|\s[\-–—·»]\s|\s[–—»]\s?/)[0].trim(); // "Write for Us: Read our guidelines" -> "Write for Us"
     const heads = [firstSeg(doc.title), ...[...doc.querySelectorAll('h1')].slice(0, 2).map(h => firstSeg(h.textContent))].filter(Boolean);
     const short = s => s.split(' ').length <= 7;
     const headKw = [...new Set(heads.filter(short).flatMap(h => matchingPageKeywords(S, h)))];
     const mainText = keywordPageText(doc);
     const intent = GUEST_INTENT.test(mainText);
     const english = !lang || /^en\b/.test(lang);
+    const namesItself = heads.some(h => short(h) && HEAD_INTENT.test(h) && matchingPageKeywords(S, h).length);
+    // A blog post / article ("The Publisher's Guide to Guest Post Marketplaces", "/blog/why-guest-posts-fail")
+    // is never the site's guest-post page, whatever it says about guest posting - unless it is titled
+    // "Write for Us" / "Guest Post Guidelines" itself (some sites publish that page as a post)
+    if (isArticlePage(doc, S, pageUrl) && !namesItself) return [];
     // "Write for us", "Guest post guidelines", "Contribute": the page names itself - "Guest Posting Services",
     // "Guest Post Packages" (a seller's page) only with an invitation in its text
-    if (headKw.length && (heads.some(h => short(h) && HEAD_INTENT.test(h)) || intent || !english))
+    if (headKw.length && (namesItself || intent || !english))
       return headKw.map(keyword => ({ keyword, sourceUrl: pageUrl, matchedIn: 'page title' }));
-    if (!intent || !keywordPageUrlOk(S, pageUrl, 'x')) return []; // a blog post about guest posting is not the site's page
+    if (!intent) return [];
     const kw = [...new Set([...heads.flatMap(h => matchingPageKeywords(S, h)), ...matchingPageKeywords(S, mainText, true)])];
     return kw.map(keyword => ({ keyword, sourceUrl: pageUrl, matchedIn: 'page content' }));
   }
@@ -2256,6 +2277,8 @@ const CDF = (() => {
     });
     const visibleEmails = new Set(hi.concat(lo).map(([email]) => email));
     r.keywordEmails = [...S.keywordEmails].filter(email => visibleEmails.has(email));
+    // 2 = guest-post page rule (v3.8.12): results saved before it marked emails by URL / any keyword on the page
+    r.keywordRule = 2;
     r.keywordEmailEvidence = {};
     for (const [email, pages] of S.keywordEmailEvidence) {
       if (!visibleEmails.has(email)) continue;
@@ -2501,5 +2524,5 @@ const CDF = (() => {
     return { html: document.documentElement.outerHTML + '<div>' + extra.join('') + '</div>', url: location.href };
   }
 
-  return { scan, extractPage, isBlocked, score, MODES, WORKERS, SOC_KEYS, hasContacts, hasLinks, statusOf, chromeRenderer, mxChecker, setFetch, version: '3.8.12' };
+  return { scan, extractPage, isBlocked, score, MODES, WORKERS, SOC_KEYS, hasContacts, hasLinks, statusOf, chromeRenderer, mxChecker, setFetch, version: '3.8.13' };
 })();
