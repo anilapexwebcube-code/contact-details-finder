@@ -1,5 +1,5 @@
 /* ==========================================================================
-   CONTACT DETAILS FINDER PRO - EXTRACTION ENGINE (v3.8.19)
+   CONTACT DETAILS FINDER PRO - EXTRACTION ENGINE (v3.8.20)
    Fetch crawler + extractors + background-tab renderer. No UI code lives here,
    so the same file runs in the extension page and in the Node benchmark (bench/).
    Needs globals: fetch, DOMParser, libphonenumber (vendor/), CDF_TLDS (tlds.js)
@@ -413,10 +413,16 @@ const CDF = (() => {
     marketing: 'Marketing inquiries', careers: 'Careers and job inquiries', career: 'Careers and job inquiries', jobs: 'Careers and job inquiries', hr: 'Human resources inquiries',
     admin: 'Administrative inquiries', office: 'Office inquiries', team: 'General team inquiries', webmaster: 'Website administration',
     business: 'Business inquiries', partnership: 'Partnership inquiries', care: 'Customer care',
-    editor: 'Editorial inquiries', feedback: 'Feedback', privacy: 'Privacy and data requests', legal: 'Legal inquiries', returns: 'Returns and refunds',
+    editor: 'Editorial inquiries', editorial: 'Editorial inquiries', editors: 'Editorial inquiries',
+    pitch: 'Guest post / editorial submissions', pitches: 'Guest post / editorial submissions', submissions: 'Guest post / editorial submissions',
+    submission: 'Guest post / editorial submissions', submit: 'Guest post / editorial submissions', guest: 'Guest post / editorial submissions',
+    guestpost: 'Guest post / editorial submissions', writeforus: 'Guest post / editorial submissions', contribute: 'Guest post / editorial submissions',
+    contributors: 'Guest post / editorial submissions', contributor: 'Guest post / editorial submissions', writers: 'Guest post / editorial submissions', feedback: 'Feedback', privacy: 'Privacy and data requests', legal: 'Legal inquiries', returns: 'Returns and refunds',
     policy: 'Policy inquiries'
   };
   const EMAIL_CONTEXT_LABELS = [
+    // "submit your guest post idea, email us at ..." (before the general "contact us" check)
+    [/\bguest[\s-]+(?:posts?|articles?|blogg?(?:ing|ers?)?|contribut\w*|authors?|writers?)\b|\bwrite\s+for\s+us\b|\bsubmit\s+(?:your|an?)\s+(?:\w+\s+)?(?:article|post|pitch|idea|story|draft)s?\b|\bpitch\s+(?:us|your)\b/, 'Guest post / editorial submissions'],
     [/\b(?:customer\s+)?support\b|\bhelp\s+(?:center|desk|with)\b/, 'Customer support'],
     [/\bcustomer\s+service\b|\bcustomer\s+care\b/, 'Customer service inquiries'],
     [/\bheadquarters\b|\bhq\b|\bcorporate\s+office\b/, 'Corporate office inquiries'],
@@ -1077,12 +1083,20 @@ const CDF = (() => {
   const BOILER_TAG = /^(?:footer|header|nav|aside)$/;
   const BOILER_ROLE = /^(?:contentinfo|banner|navigation|complementary)$/;
   const BOILER_ATTR = /(?:^|[\s_-])(?:footer|foot|sidebar|widgets?|topbar|top-bar|copyright|site-info|masthead|header|navbar|nav|menu|offcanvas)(?=$|[\s_-])/i;
+  // "right-sidebar", "has-sidebar", "sidebar-left", "no-header": a layout setting on the page wrapper (the page
+  // HAS a sidebar), not a sidebar itself (millionairehabits.us: <div class="main ts-contain cf right-sidebar">)
+  const LAYOUT_CLS = /(?:^|\s)(?:(?:left|right|has|no|with|without|both|one|two|full|layout|is)[-_]+(?:sidebar|header|footer|nav|menu)s?|sidebar[-_]+(?:left|right|none))(?=\s|$)/gi;
+  const layoutFree = cls => String(cls).replace(LAYOUT_CLS, ' ');
+  const CONTENT_CLS = /(?:^|\s)(?:entry-content|post-content|page-content|article-content|post-body|entry-body|single-content)(?=\s|$)/i;
   function boilerOf(el, bodyLen) {
     for (let n = el, d = 0; n && n.nodeType === 1 && d < 40; n = n.parentElement, d++) {
       const t = n.localName;
       if (t === 'body' || t === 'html' || t === 'main' || t === 'article' || n.getAttribute('role') === 'main') return false;
+      const cls = n.getAttribute('class') || '';
+      // the page's own content box ("entry-content", "post-content"): what wraps it is layout, not a footer
+      if (CONTENT_CLS.test(cls)) return false;
       const hit = BOILER_TAG.test(t) || BOILER_ROLE.test(n.getAttribute('role') || '') ||
-        BOILER_ATTR.test((n.getAttribute('class') || '') + ' ' + (n.getAttribute('id') || ''));
+        BOILER_ATTR.test(layoutFree(cls) + ' ' + (n.getAttribute('id') || ''));
       // a wrapper around most of the page ("has-header-image", "page-header-wrap") is not a footer
       if (hit && (n.textContent || '').length < bodyLen * 0.5) return true;
     }
@@ -1183,12 +1197,20 @@ const CDF = (() => {
     return kw.map(keyword => ({ keyword, sourceUrl: pageUrl, matchedIn: 'page content' }));
   }
 
+  // matched [class*="sidebar"] / [class*="menu"] only through a layout setting ("right-sidebar") - keep it,
+  // it wraps the page's content
+  const isLayoutOnly = el => {
+    const cls = el.getAttribute('class') || '';
+    if (layoutFree(cls) === cls) return false;
+    const rest = layoutFree(cls) + ' ' + (el.getAttribute('id') || '');
+    return !/sidebar|menu|footer|breadcrumb|widget|related|share/i.test(rest) && !/^(?:nav|footer|aside)$/.test(el.localName) && !/^(?:navigation|contentinfo|complementary)$/.test(el.getAttribute('role') || '');
+  };
   function keywordPageText(doc) {
     const main = doc.querySelector('main,[role="main"]') ||
       doc.querySelector('article,[itemprop="articleBody"],.entry-content,.post-content,.page-content,#content,#primary');
     const root = (main || doc.body).cloneNode(true);
     root.querySelectorAll('nav,footer,aside,[role="navigation"],[role="contentinfo"],[role="complementary"],[class*="menu"],[id*="menu"],[class*="sidebar"],[id*="sidebar"],[class*="breadcrumb"],[id*="breadcrumb"],[class*="widget"],[id*="widget"],[class*="related"],[id*="related"],[class*="share"],[id*="share"]')
-      .forEach(el => el.remove());
+      .forEach(el => { if (!isLayoutOnly(el)) el.remove(); });
     if (!main) root.querySelectorAll('header').forEach(el => el.remove());
     // a menu built from plain <div>s: a "Write for us" link on every page is not the page's own invitation.
     // Links standing alone (menu items, link lists) go; a link inside a sentence ("read our <a>guidelines</a>") stays.
@@ -2168,7 +2190,8 @@ const CDF = (() => {
   // It only ranks and explains; removing unrelated emails is the outreach filter's job (below).
   // ==========================================================================
   const TOP_ROLE = /^(?:contact(?:[-._]?us)?|hello|hi|hey|info|information|enquir\w*|inquir\w*|mail|office|connect|team|general|talk|reach|write|say)(?![a-z])/;
-  const BIZ_ROLE = /^(?:sales|business|biz|partner\w*|collab\w*|advertis\w*|ads?|pr|press|media|marketing|editor\w*|submit|submission\w*|guest\w*|contribut\w*|brand\w*|work|booking\w*|order\w*)(?![a-z])/;
+  const BIZ_ROLE = /^(?:sales|business|biz|partner\w*|collab\w*|advertis\w*|ads?|pr|press|media|marketing|brand\w*|work|booking\w*|order\w*)(?![a-z])/;
+  const EDIT_ROLE = /^(?:editor\w*|submit|submission\w*|guest\w*|contribut\w*|pitch(?:es)?|writers?|writeforus)(?![a-z])/;
   const SUP_ROLE = /^(?:support|help\w*|care|customer\w*|service\w*|assist\w*|cs)(?![a-z])/;
   const OWN_ROLE = /^(?:admin\w*|owner|manager|ceo|founder|director)(?![a-z])/;
   const TECH_ROLE = /(?:^|[-._])(?:webmaster|postmaster|hostmaster|root|abuse|dmca|copyright|legal|privacy|gdpr|dpo|compliance|security|billing|accounts?|finance|invoice|payments?|hr|jobs?|careers?|recruit\w*|unsubscribe|bounce|newsletter|notifications?|alerts?|spam|licen[cs]e)(?![a-z])/;
@@ -2186,6 +2209,7 @@ const CDF = (() => {
     else { s += 4; con.push('Different domain from the website'); }
     if (TECH_ROLE.test(local)) add(-35, 'Technical / legal address (' + local + '@)');
     else if (TOP_ROLE.test(local)) add(26, 'General contact address (' + local + '@)');
+    else if (EDIT_ROLE.test(local)) add(24, 'Editorial / guest-post address (' + local + '@)');
     else if (BIZ_ROLE.test(local)) add(24, 'Business / partnership address (' + local + '@)');
     else if (SUP_ROLE.test(local)) add(14, 'Support address (' + local + '@)');
     else if (OWN_ROLE.test(local)) add(12, 'Owner / admin address (' + local + '@)');
@@ -2195,7 +2219,12 @@ const CDF = (() => {
     const paths = urls.map(u => { try { return new URL(u).pathname; } catch (x) { return ''; } }), sc = paths.map(p => score(p));
     const cu = (contactUrl || '').replace(/\/$/, '');
     const onContact = urls.some((u, i) => sc[i] >= 9 || (cu && u.replace(/\/$/, '') === cu));
+    // In the content of a guest-post page ("Write for us": "submit your guest post idea, email us at ...") -
+    // the address this tool is for
+    const onGuestPage = S.keywordEmails.has(e) && (S.keywordEmailMain ? S.keywordEmailMain.has(e) : true);
+    if (onGuestPage) add(22, 'Given on a guest-post page');
     if (onContact && m.direct) add(18, 'Found on the contact page');
+    else if (onGuestPage) {}
     else if (sc.some(x => x >= 5) && m.direct) add(8, 'Found on an about / support page');
     else if (paths.some(p => p === '' || p === '/') && m.direct) add(8, 'Found on the homepage');
     if (!m.direct) con.push('Only found in structured metadata (not visible in page text)');
@@ -2633,5 +2662,5 @@ const CDF = (() => {
     return { html: document.documentElement.outerHTML + '<div>' + extra.join('') + '</div>', url: location.href };
   }
 
-  return { scan, extractPage, isBlocked, score, MODES, WORKERS, SOC_KEYS, hasContacts, hasLinks, statusOf, chromeRenderer, mxChecker, setFetch, version: '3.8.19' };
+  return { scan, extractPage, isBlocked, score, MODES, WORKERS, SOC_KEYS, hasContacts, hasLinks, statusOf, chromeRenderer, mxChecker, setFetch, version: '3.8.20' };
 })();
