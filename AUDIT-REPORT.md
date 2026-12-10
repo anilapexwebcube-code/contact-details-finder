@@ -488,3 +488,12 @@ User report (Smart, v3.8.21/22): valueninja.in "No contacts / Check manually" al
 - Checks: JS email tests, hiding-method negatives and mocks unchanged.
 - Real extension, Smart, v3.8.20 vs v3.8.23, 12 sites: properstar.in Partial -> Found (contact page, form Yes); valueninja.in Partial -> Found (`admin@`); wowpe.in -> `sales@` / `support@wowpe.in`, contact page `/ContactUs`, form Yes; businesstoday.in +7 emails and the publisher's contact page; a1growth.jp, lifehack.org, petplace.com, creately.com, millionairehabits.us, airhub.com, medchem.be, lagrangebalneo.be identical.
 - Crawler regression (v3.8.20 vs v3.8.23), 67 domains, emails / phones / contact page / form: changes only on the sites above, dtsi.deloitte.jp (contact page on deloitte.com, form Yes - its homepage "Contact" link, v3.8.21) and sites that vary run to run (gettingsmart, legeforeningen, diamond.jp, takeshobo, sfrrj, trky, 47news, www/non-www of the same contact page).
+
+## AE. v3.8.24 Cloudflare error page on www. taken as the homepage
+
+User report: startupstories.in "No contacts" although its footer links Contact Us (`info@startupstories.in`, address, socials) and Business enquiry (form).
+
+- The homepage is fetched from `https://startupstories.in` and `https://www.startupstories.in` at once; the first good answer wins. `www.` is broken at the origin and Cloudflare answers **522 "Connection timed out"** with a 7 KB error page in ~50 ms - error pages of 5000+ bytes were accepted (some sites show their real page with a 403/500), so the error page won the race against the real 192 KB homepage. Every guessed address on `www.` gave the same 522 page: nothing found.
+- **Fix:** Cloudflare's own error pages (status 520-530, or a 5xx with `cf-error-details`) are errors, not pages. In the homepage race, a page sent with an error status wins only if the other address gives nothing better.
+- Result (crawler and real extension, Smart): Found, `info@startupstories.in`, contact page `/contact-us`, form Yes (`/business-enquiry`) - the same as the page shows in a browser (no phone on the site).
+- Checks: test suites unchanged. Crawler regression v3.8.23 vs v3.8.24, 67 domains: startupstories.in fixed; other changes are run-to-run variance (both homepage addresses answer 200 on creately, techdogs, jetro, assist-centering: www/non-www or another contact page of the same site; legeforeningen, trky, 47news vary as before).

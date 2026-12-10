@@ -1,5 +1,5 @@
 /* ==========================================================================
-   CONTACT DETAILS FINDER PRO - EXTRACTION ENGINE (v3.8.23)
+   CONTACT DETAILS FINDER PRO - EXTRACTION ENGINE (v3.8.24)
    Fetch crawler + extractors + background-tab renderer. No UI code lives here,
    so the same file runs in the extension page and in the Node benchmark (bench/).
    Needs globals: fetch, DOMParser, libphonenumber (vendor/), CDF_TLDS (tlds.js)
@@ -155,6 +155,10 @@ const CDF = (() => {
     const finalUrl = r.url || url;
     if (!opts.anyType && isBlocked(status, r.headers, html)) return { ok: false, blocked: true, status, url: finalUrl, html };
     if (status >= 400 && html.length < 5000) return { ok: false, err: 'http', status };
+    // Cloudflare's own error page for an origin that is down (522 "Connection timed out", 520-530): 7 KB of HTML
+    // but not the site - www.startupstories.in answers this while startupstories.in works
+    if (status >= 500 && (status >= 520 && status <= 530 || /id=["']cf-error-details|class=["']cf-error-/i.test(html.slice(0, 20000))))
+      return { ok: false, err: 'http', status };
     return { ok: true, status, url: finalUrl, html };
   }
 
@@ -1817,12 +1821,15 @@ const CDF = (() => {
     const d = String(S.domain).replace(/^www\./i, '');
     const race = (urls, timeout) => new Promise(resolve => {
       const ctl = new AbortController(), sig = anyOf([ctl.signal, S.signal]);
-      let left = urls.length, blocked = null;
+      let left = urls.length, blocked = null, weak = null;
       const errs = [];
       urls.forEach(u => fetchPage(u, timeout, sig, { safeRedirects: S.safeRedirects }).then(p => {
-        if (p.ok) { resolve(p); ctl.abort(); return; } // first good answer wins, cancel the other
+        if (p.ok && p.status < 400) { resolve(p); ctl.abort(); return; } // first good answer wins, cancel the other
+        // a page sent with an error status (a 403 / 500 that still shows the site) is kept only if the other
+        // address gives nothing better
+        if (p.ok) { weak = weak || p; if (!--left) resolve(weak); return; }
         if (p.blocked) blocked = blocked || p; else errs.push(p);
-        if (!--left) resolve(blocked || { ok: false, errs });
+        if (!--left) resolve(weak || blocked || { ok: false, errs });
       }));
     });
     let home = await race(['https://' + d, 'https://www.' + d], S.cfg.homeTimeout);
@@ -2778,5 +2785,5 @@ const CDF = (() => {
     return { html: document.documentElement.outerHTML + '<div>' + extra.join('') + '</div>', url: location.href };
   }
 
-  return { scan, extractPage, isBlocked, score, MODES, WORKERS, SOC_KEYS, hasContacts, hasLinks, statusOf, chromeRenderer, mxChecker, setFetch, version: '3.8.23' };
+  return { scan, extractPage, isBlocked, score, MODES, WORKERS, SOC_KEYS, hasContacts, hasLinks, statusOf, chromeRenderer, mxChecker, setFetch, version: '3.8.24' };
 })();
