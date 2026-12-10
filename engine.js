@@ -1,5 +1,5 @@
 /* ==========================================================================
-   CONTACT DETAILS FINDER PRO - EXTRACTION ENGINE (v3.8.20)
+   CONTACT DETAILS FINDER PRO - EXTRACTION ENGINE (v3.8.21)
    Fetch crawler + extractors + background-tab renderer. No UI code lives here,
    so the same file runs in the extension page and in the Node benchmark (bench/).
    Needs globals: fetch, DOMParser, libphonenumber (vendor/), CDF_TLDS (tlds.js)
@@ -94,9 +94,11 @@ const CDF = (() => {
 
   // Bot walls: trust Cloudflare's header and challenge-page signatures, NOT the word "captcha"
   // (reCAPTCHA sits on half the contact forms on the web).
-  const CH_TITLE = /<title[^>]*>\s*(just a moment|attention required|access denied|security check|verify you are human|ddos-guard|one more step|checking your browser|please wait\.{0,3}\s*<|robot or human|are you a robot|human verification|pardon our interruption|request rejected|access to this page has been denied|robot challenge)/i;
-  const CH_BODY = /cf-browser-verification|_cf_chl_opt|__cf_chl_|cf-challenge|_Incapsula_Resource|Incapsula incident ID|px-captcha|captcha-delivery\.com|geo\.captcha-delivery|ddos-guard\.net|sgcaptcha|Sucuri WebSite Firewall|perimeterx|Reference&#32;&#35;|errors\.edgesuite\.net/i;
-  const CH_200 = /_cf_chl_opt|cf-browser-verification|px-captcha|captcha-delivery\.com|_Incapsula_Resource|\/\.well-known\/sgcaptcha/i;
+  const CH_TITLE = /<title[^>]*>\s*(just a moment|attention required|access denied|security check|verify you are human|ddos-guard|one more step|checking your browser|please wait\.{0,3}\s*<|robot or human|are you a robot|human verification|pardon our interruption|request rejected|access to this page has been denied|robot challenge|azure waf\s*<)/i;
+  // Azure Front Door's JS check ("One moment, we're checking you're not a bot" - www.properstar.in): a real browser
+  // passes it by itself in a few seconds
+  const CH_BODY = /cf-browser-verification|_cf_chl_opt|__cf_chl_|cf-challenge|_Incapsula_Resource|Incapsula incident ID|px-captcha|captcha-delivery\.com|geo\.captcha-delivery|ddos-guard\.net|sgcaptcha|Sucuri WebSite Firewall|perimeterx|Reference&#32;&#35;|errors\.edgesuite\.net|Azure WAF JS Challenge/i;
+  const CH_200 = /_cf_chl_opt|cf-browser-verification|px-captcha|captcha-delivery\.com|_Incapsula_Resource|\/\.well-known\/sgcaptcha|Azure WAF JS Challenge/i;
   function isBlocked(status, headers, html) {
     if (headers && /challenge/i.test(headers.get('cf-mitigated') || '')) return true;
     const head = html.slice(0, 8000);
@@ -1340,6 +1342,11 @@ const CDF = (() => {
     const pushLink = (h, s0, linkText) => {
       try {
         const u = new URL(h, pageUrl);
+        // The homepage's own "Contact us" link goes to another site (www.businesstoday.in -> the publisher's
+        // www.indiatodaygroup.com/contact.php#businesstoday): remember it, read after the site's own pages
+        if (s0 >= 9 && !S.extContactCand && S.homeKey && ukey(pageUrl) === S.homeKey && /^https?:$/.test(u.protocol) &&
+            regDomain(u.hostname.toLowerCase()) !== S.reg && score(u.pathname) >= 9 && !SOC_HINT.test(u.href) &&
+            !VENDOR_DOM.test(u.hostname.toLowerCase().replace(/^www\./, ''))) S.extContactCand = u.href;
         u.hash = '';
         if (!/^https?:$/.test(u.protocol) || /\.(pdf|jpe?g|png|gif|webp|zip|svg|css|js|mp4|mp3|docx?|xlsx?)$/i.test(u.pathname)) return;
         const host = u.hostname.toLowerCase().replace(/^www\./, '');
@@ -1445,6 +1452,36 @@ const CDF = (() => {
         });
       }
     }
+
+    // Pages a framework builds in the browser (Next.js __NEXT_DATA__ / self.__next_f.push, Nuxt...) ship their
+    // content as HTML inside JSON: www.businesstoday.in/advertise-with-us lists its sales team as
+    // <a href="mailto:..."> only there. An email link in that HTML is what a visitor sees on the page; bare
+    // addresses in the data are not read.
+    doc.querySelectorAll('script:not([src])').forEach(sc => {
+      const type = (sc.getAttribute('type') || '').toLowerCase();
+      let code = sc.textContent || '';
+      if (code.length > RAW_MAX || !/mailto:/i.test(code)) return;
+      if (/^\s*self\.__next_f\.push\(\s*\[/.test(code)) code = code.slice(code.indexOf('['), code.lastIndexOf(']') + 1);
+      else if (type !== 'application/json') return;
+      let data;
+      try { data = JSON.parse(code); } catch (e) { return; }
+      const htmls = [], stack = [data];
+      let steps = 0;
+      while (stack.length && steps++ < 200000 && htmls.length < 50) {
+        const v = stack.pop();
+        if (typeof v === 'string') { if (v.length < 500000 && /<a\s[^>]*href=["']?mailto:/i.test(v)) htmls.push(v); }
+        else if (v && typeof v === 'object') for (const k in v) stack.push(v[k]);
+      }
+      S.emailSource = 'mailto link';
+      for (const h of htmls) {
+        const frag = new DOMParser().parseFromString('<body>' + noInlineHandlers(h) + '</body>', 'text/html');
+        frag.querySelectorAll('a[href]').forEach(a => {
+          const href = (a.getAttribute('href') || '').trim();
+          if (!/^mailto:/i.test(href)) return;
+          safeDec(href.slice(7)).split('?')[0].split(',').forEach(e => { const c = cleanEmail(e); if (c) S.mailtoEmails.add(c); addEmail(S, e, 3, emailElementContext(a), true); });
+        });
+      }
+    });
 
     // -- 2) Structured data: JSON-LD, microdata, meta tags, rel=me
     S.emailSource = 'Structured metadata';
@@ -2018,6 +2055,39 @@ const CDF = (() => {
     if (S.cfg.sitemaps === 'always' || !strong) startDiscovery(S);
     else if (S.pageKeywords.length) S.discoveryLater = true;
     await runPool(S);
+    if (S.extContactCand && !S.contact && !(S.signal && S.signal.aborted)) {
+      try { await visitExtContact(S); } catch (e) { recordScanError(S, 'External contact page', e); }
+    }
+  }
+
+  // The site has no contact page of its own, and its homepage's "Contact us" link goes to another site (a publisher
+  // or parent company). That page is the site's contact page. With "#section" in the link only that section is read
+  // (indiatodaygroup.com/contact.php#businesstoday lists 20 magazines); without one, only a page with a few
+  // addresses (a directory of many is not the site's contact).
+  async function visitExtContact(S) {
+    const url = S.extContactCand;
+    const p = await fetchPage(url, S.cfg.pageTimeout, S.signal, { safeRedirects: S.safeRedirects });
+    if (S.log) S.log('visit', url, 'ext-contact', 10, p.ok ? 'ok ' + p.url : p.err || (p.blocked ? 'blocked' : '?'), p.status || '');
+    if (!p.ok || regDomain(urlHost(p.url || url)) !== regDomain(urlHost(url)) || SOFT404.test(p.html.slice(0, 6000))) return;
+    const doc = new DOMParser().parseFromString(p.html, 'text/html');
+    const count = el => new Set(((el && el.innerHTML) || '').match(/[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/gi) || []).size;
+    let part = doc.body, frag = '';
+    try { frag = decodeURIComponent(new URL(url).hash.slice(1)); } catch (e) {}
+    if (frag) {
+      let n = doc.getElementById(frag) || doc.querySelector('a[name="' + frag.replace(/["\\]/g, '') + '"]');
+      // from the anchor (often just a heading) up to the block that holds the section's addresses
+      while (n && n.parentElement && n.parentElement !== doc.body && !(count(n) && (n.textContent || '').trim().length >= 80)) n = n.parentElement;
+      part = n && count(n) && count(n) <= 6 ? n : null;
+    } else if (count(doc.body) > 5) part = null;
+    const key = ukey(p.url);
+    S.contact = { url, score: 10, thin: false, jsOnly: false, jsMail: false, external: true };
+    S.extContact = { url, key, host: urlHost(p.url) };
+    if (!part) return; // the link is still given as the contact page
+    S.pages++;
+    S.seen.add(key);
+    S.pageScore.set(key, 10);
+    const title = (doc.title || '').replace(/[<>&]/g, ' ');
+    extract('<!DOCTYPE html><html><head><title>' + title + '</title></head><body>' + part.outerHTML + '</body></html>', p.url, S, true);
   }
 
   // ==========================================================================
@@ -2080,11 +2150,14 @@ const CDF = (() => {
     let budget = S.cfg.renderPages;
     const done = new Set();
     const one = async (url, isHome) => {
+      if (S.extContact && ukey(url) === S.extContact.key) return; // another site's page: read by the crawler only
       budget--; done.add(ukey(url));
       const p = await R(url, { signal });
       if (p && p.html && isBlocked(200, null, p.html)) S.renderBlocked = true; // the bot check never let the browser in
       if (!p || !p.html || isBlocked(200, null, p.html)) return;
-      if (!sameRegDomain(p.url || url, S.site)) { S.foreignRedirects++; return; }
+      // (S.site is still empty when the crawler never got in - a bot check on the homepage: compare with the domain
+      // asked for, or every page the browser opened was thrown away as "another site")
+      if (!sameRegDomain(p.url || url, S.site || S.inputHost || S.domain)) { S.foreignRedirects++; return; }
       if (!S.host) setHost(S, p.url);
       let cs = 0;
       if (!isHome) { try { cs = score(new URL(p.url).pathname); } catch (e) {} }
@@ -2474,6 +2547,7 @@ const CDF = (() => {
       notes.push('No email, phone or form found - only ' + got.join(' / '));
     }
     if (!S.contact) notes.push('No dedicated contact page found');
+    else if (S.extContact) notes.push(`Contact page is on ${S.extContact.host} (the homepage's "Contact" link goes there)`);
     if (S.redirectBlocked) notes.push(`${S.redirectBlocked} redirect(s) blocked for safety; open the page directly`);
     // nothing found and part of the site couldn't be read: worth a look by hand
     if (!main && !low && (S.missed.length || S.renderBlocked)) notes.push(S.renderBlocked ? 'Bot protection kept some pages closed - check by hand' : 'Some pages were redirected, too slow or blocked - check by hand');
@@ -2662,5 +2736,5 @@ const CDF = (() => {
     return { html: document.documentElement.outerHTML + '<div>' + extra.join('') + '</div>', url: location.href };
   }
 
-  return { scan, extractPage, isBlocked, score, MODES, WORKERS, SOC_KEYS, hasContacts, hasLinks, statusOf, chromeRenderer, mxChecker, setFetch, version: '3.8.20' };
+  return { scan, extractPage, isBlocked, score, MODES, WORKERS, SOC_KEYS, hasContacts, hasLinks, statusOf, chromeRenderer, mxChecker, setFetch, version: '3.8.21' };
 })();
