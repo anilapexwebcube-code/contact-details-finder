@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Contact Details Finder",
-  "version": "3.8.22",
+  "version": "3.8.23",
   "description": "Find domains from guest-post searches, then scan public pages for contact details.",
   "icons": { "16": "icons/icon16.png", "32": "icons/icon32.png", "48": "icons/icon48.png", "128": "icons/icon128.png" },
   "action": { "default_title": "Contact Details Finder", "default_icon": { "16": "icons/icon16.png", "32": "icons/icon32.png" } },

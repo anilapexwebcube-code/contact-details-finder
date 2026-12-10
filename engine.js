@@ -1,5 +1,5 @@
 /* ==========================================================================
-   CONTACT DETAILS FINDER PRO - EXTRACTION ENGINE (v3.8.22)
+   CONTACT DETAILS FINDER PRO - EXTRACTION ENGINE (v3.8.23)
    Fetch crawler + extractors + background-tab renderer. No UI code lives here,
    so the same file runs in the extension page and in the Node benchmark (bench/).
    Needs globals: fetch, DOMParser, libphonenumber (vendor/), CDF_TLDS (tlds.js)
@@ -1518,7 +1518,10 @@ const CDF = (() => {
     S.emailSource = 'Raw HTML response (markup, comments, or scripts)';
     for (const m of raw.matchAll(/(?:wa\.me\/|whatsapp\.com\/send\/?\?(?:[^"'\s]*?&(?:amp;)?)?phone=|whatsapp:\/\/send\?phone=)\+?(\d{8,15})/gi)) addWa(S, m[1]);
     for (const m of raw.matchAll(/["'](?:whatsapp|whatsappNumber|whatsapp_number|wa_number|waNumber)["']\s*[:=]\s*["']\+?([\d\s().-]{8,20})["']/gi)) addWa(S, m[1]);
-    for (const m of raw.matchAll(/["'](?:phone|phoneNumber|phone_number|telephone|tel|mobile|contactNumber|contact_number|support_phone|customerServicePhone)["']\s*[:=]\s*["'](\+?\d[\d\s().-]{6,20})["']/gi)) addPhone(S, m[1], 3);
+    // A site's own number in a script config appears once or twice. Many different ones are records - the agents
+    // of 20 property listings in www.properstar.in's page data ("phone":"00493025581803") - not the site's phone.
+    const cfgPhones = [...raw.matchAll(/["'](?:phone|phoneNumber|phone_number|telephone|tel|mobile|contactNumber|contact_number|support_phone|customerServicePhone)["']\s*[:=]\s*["'](\+?\d[\d\s().-]{6,20})["']/gi)].map(m => m[1]);
+    if (new Set(cfgPhones.map(v => v.replace(/\D/g, '').slice(-9))).size <= 2) cfgPhones.forEach(v => addPhone(S, v, 3));
     for (const m of raw.matchAll(/https?:\/\/(?:[a-z]{2}(?:-[a-z]{2})?\.|www\.|m\.|web\.)?(?:facebook|instagram|linkedin|twitter|x|youtube|tiktok|pinterest|threads|t)\.[a-z.]+\/[^"'\s<>\\)]+/gi)) addSoc(S, m[0], 1);
     // -- 5) Links
     for (const a of anchors) {
@@ -1928,14 +1931,14 @@ const CDF = (() => {
 
   // OpenCart's contact page posts its form to route=information/contact (v2/v3) or information/contact.send / |send (v4)
   const OC_CONTACT_FORM = /<form[^>]+action=["'][^"']*route=information\/contact/i;
-  const htmlTitle = html => ((/<title[^>]*>([^<]*)/i.exec(String(html).slice(0, 20000)) || [])[1] || '').trim();
-  // the homepage's own response again (an app shell served for every address): exactly the same, or - on an app
-  // shell, whose build may stamp a nonce - the same title and within 0.5% of its size
+  // the homepage's own response again (an app shell served for every address): exactly the same, or the same once
+  // per-request tokens (nonces, ids, timestamps) are left out. A page the server renders for that address differs
+  // in its content (a1growth.jp/contact: same title, 229 bytes different) and is a page.
+  const shellNorm = h => String(h).replace(/[A-Za-z0-9+\/=_-]{16,}/g, '').replace(/\d+/g, '');
   function sameAsHome(S, html) {
     if (!S.homeHtml || !html) return false;
     if (html === S.homeHtml) return true;
-    const a = html.length, b = S.homeHtml.length;
-    return !!S.shell && htmlTitle(html) === S.homeTitle && Math.abs(a - b) <= Math.max(200, b * 0.005);
+    return !!S.shell && Math.abs(html.length - S.homeHtml.length) < 2000 && shellNorm(html) === (S.homeNorm || (S.homeNorm = shellNorm(S.homeHtml)));
   }
 
   async function visit(S, item) {
@@ -1963,7 +1966,11 @@ const CDF = (() => {
     // address is blank and the real page is /ContactUs. The same bytes as the homepage are not a page of their own;
     // the address stays open for the browser tab (renderPass). Only for addresses WE guessed: a link or sitemap
     // entry of the site is a real route even when its shell looks like the homepage's (a1growth.jp/contact).
-    if (/guess/.test(item.kind || '') && sameAsHome(S, p.html)) { (S.shellKeys || (S.shellKeys = new Set())).add(ukey(item.url)); return; }
+    if (/guess/.test(item.kind || '') && sameAsHome(S, p.html)) {
+      (S.shellKeys || (S.shellKeys = new Set())).add(ukey(item.url));
+      (S.shellGuesses || (S.shellGuesses = [])).push({ url: item.url, score: item.score || 0 });
+      return;
+    }
     S.seen.add(fk);
     if (SOFT404.test(p.html.slice(0, 6000))) return;
     const routeContact = item.kind === 'route-guess';
@@ -2055,7 +2062,7 @@ const CDF = (() => {
     const info = extract(home.html, home.url, S, false);
     S.homeLang = info.lang || '';
     S.shell = info.textLen < 600 || info.anchors < 8 || (info.spa && info.textLen < 1500);
-    S.homeHtml = home.html; S.homeTitle = htmlTitle(home.html);
+    S.homeHtml = home.html;
     take(S, info.links, 'link');
     const strong = [...S.pool.values()].some(v => v.score >= 9);
     if (!strong) addGuesses(S, info);
@@ -2167,6 +2174,7 @@ const CDF = (() => {
     // addresses that only gave the app shell were never really read: the links the browser sees may open them
     // (the rendered homepage links /ContactUs - the same key as the shell answer of the guess /contactus)
     if (S.shellKeys) S.shellKeys.forEach(k => S.seen.delete(k));
+    const guessUrls = new Set((S.shellGuesses || []).map(g => g.url));
     let budget = S.cfg.renderPages;
     const done = new Set();
     const one = async (url, isHome) => {
@@ -2182,16 +2190,26 @@ const CDF = (() => {
       let cs = 0;
       if (!isHome) { try { cs = score(new URL(p.url).pathname); } catch (e) {} }
       if (!isHome && !S.pageScore.has(ukey(p.url))) S.pageScore.set(ukey(p.url), cs);
+      const found = () => S.emails.size + S.phones.size + S.wa.size + S.forms.length;
+      const before = found();
       const info = extract(p.html, p.url, S, cs >= 6, S.keywordPageEvidence.get(ukey(p.url)) || []);
       S.renderPages++;
       if (isHome) { S.blocked = false; take(S, info.links, 'link'); }
-      if (cs >= 6 && (!S.contact || cs >= S.contact.score)) S.contact = { url: p.url, score: cs, thin: false };
+      // one of our guesses (no link of the site leads there): it is the contact page only if the browser showed
+      // something there - wowpe.in/contactus is a blank route of the app, valueninja.in/contact the real page
+      const guessed = !isHome && guessUrls.has(url) && found() === before;
+      if (cs >= 6 && !guessed && (!S.contact || cs >= S.contact.score)) S.contact = { url: p.url, score: cs, thin: false };
     };
     if (plan.home) await one(plan.home, true);
     let urls = (plan.urls || []).slice();
     if (plan.more) {
       const extra = [...S.pool.values()].filter(v => v.score >= 6).sort((a, b) => b.score - a.score).map(v => v.url);
       urls = urls.concat(S.contact ? [S.contact.url] : [], extra);
+      // the page the browser shows has no contact LINK (valueninja.in: "Contact" in the footer is a button that
+      // opens /contact by script): open our own guesses (/contact, /contact-us ...) in the browser instead - the
+      // crawler only got the app's shell for them
+      if (!S.contact && ![...S.pool.values()].some(v => v.score >= 9 && !done.has(ukey(v.url))))
+        urls = urls.concat((S.shellGuesses || []).slice().sort((a, b) => b.score - a.score).map(g => g.url));
     }
     urls = [...new Set(urls)].filter(u => !done.has(ukey(u))).slice(0, Math.max(0, budget));
     if (urls.length && !(signal && signal.aborted)) await Promise.all(urls.map(u => one(u, false)));
@@ -2675,7 +2693,9 @@ const CDF = (() => {
         if (signal && signal.aborted) return null;
         const wid = await win();
         if (wid <= 0) return null;
-        tab = await chrome.tabs.create({ url: 'about:blank', active: false, windowId: wid });
+        // the ACTIVE tab of the tool's own minimized window: a page in a background tab is "hidden", and bot checks
+        // (Azure's on www.properstar.in, tested in Chrome 158) never finish there - the active tab passes in ~5 s
+        tab = await chrome.tabs.create({ url: 'about:blank', active: true, windowId: wid });
         if (!tab) return null;
         rule = await blockHeavy(tab.id);
         const loaded = waitLoad(tab.id, timeout, signal);
@@ -2693,6 +2713,8 @@ const CDF = (() => {
             checking = !!(c && c.result);
           } catch (e) { /* the page is changing */ }
           if (!checking) break;
+          // several pages render at once in this window: the one still at a bot check is brought to the front
+          await chrome.tabs.update(tab.id, { active: true }).catch(() => {});
           await sleep(1000);
         }
         if (signal && signal.aborted) return null;
@@ -2756,5 +2778,5 @@ const CDF = (() => {
     return { html: document.documentElement.outerHTML + '<div>' + extra.join('') + '</div>', url: location.href };
   }
 
-  return { scan, extractPage, isBlocked, score, MODES, WORKERS, SOC_KEYS, hasContacts, hasLinks, statusOf, chromeRenderer, mxChecker, setFetch, version: '3.8.22' };
+  return { scan, extractPage, isBlocked, score, MODES, WORKERS, SOC_KEYS, hasContacts, hasLinks, statusOf, chromeRenderer, mxChecker, setFetch, version: '3.8.23' };
 })();
