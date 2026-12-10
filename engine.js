@@ -1,5 +1,5 @@
 /* ==========================================================================
-   CONTACT DETAILS FINDER PRO - EXTRACTION ENGINE (v3.8.21)
+   CONTACT DETAILS FINDER PRO - EXTRACTION ENGINE (v3.8.22)
    Fetch crawler + extractors + background-tab renderer. No UI code lives here,
    so the same file runs in the extension page and in the Node benchmark (bench/).
    Needs globals: fetch, DOMParser, libphonenumber (vendor/), CDF_TLDS (tlds.js)
@@ -1928,6 +1928,16 @@ const CDF = (() => {
 
   // OpenCart's contact page posts its form to route=information/contact (v2/v3) or information/contact.send / |send (v4)
   const OC_CONTACT_FORM = /<form[^>]+action=["'][^"']*route=information\/contact/i;
+  const htmlTitle = html => ((/<title[^>]*>([^<]*)/i.exec(String(html).slice(0, 20000)) || [])[1] || '').trim();
+  // the homepage's own response again (an app shell served for every address): exactly the same, or - on an app
+  // shell, whose build may stamp a nonce - the same title and within 0.5% of its size
+  function sameAsHome(S, html) {
+    if (!S.homeHtml || !html) return false;
+    if (html === S.homeHtml) return true;
+    const a = html.length, b = S.homeHtml.length;
+    return !!S.shell && htmlTitle(html) === S.homeTitle && Math.abs(a - b) <= Math.max(200, b * 0.005);
+  }
+
   async function visit(S, item) {
     S.attempts++;
     const p = await fetchPage(item.url, S.cfg.pageTimeout, S.signal, { safeRedirects: S.safeRedirects });
@@ -1948,6 +1958,12 @@ const CDF = (() => {
     }
     const fk = ukey(p.url);
     if (fk === S.homeKey || (fk !== ukey(item.url) && S.seen.has(fk))) return; // redirected home / to a page we already have
+    // An app (Angular / React) answers EVERY address with the homepage's empty shell: wowpe.in/contactus (a guess)
+    // came back 200, the same bytes as the homepage, and was taken as the contact page - while in a browser that
+    // address is blank and the real page is /ContactUs. The same bytes as the homepage are not a page of their own;
+    // the address stays open for the browser tab (renderPass). Only for addresses WE guessed: a link or sitemap
+    // entry of the site is a real route even when its shell looks like the homepage's (a1growth.jp/contact).
+    if (/guess/.test(item.kind || '') && sameAsHome(S, p.html)) { (S.shellKeys || (S.shellKeys = new Set())).add(ukey(item.url)); return; }
     S.seen.add(fk);
     if (SOFT404.test(p.html.slice(0, 6000))) return;
     const routeContact = item.kind === 'route-guess';
@@ -2039,6 +2055,7 @@ const CDF = (() => {
     const info = extract(home.html, home.url, S, false);
     S.homeLang = info.lang || '';
     S.shell = info.textLen < 600 || info.anchors < 8 || (info.spa && info.textLen < 1500);
+    S.homeHtml = home.html; S.homeTitle = htmlTitle(home.html);
     take(S, info.links, 'link');
     const strong = [...S.pool.values()].some(v => v.score >= 9);
     if (!strong) addGuesses(S, info);
@@ -2147,6 +2164,9 @@ const CDF = (() => {
     const plan = renderPlan(S);
     if (!plan) return;
     S.rendered = true;
+    // addresses that only gave the app shell were never really read: the links the browser sees may open them
+    // (the rendered homepage links /ContactUs - the same key as the shell answer of the guess /contactus)
+    if (S.shellKeys) S.shellKeys.forEach(k => S.seen.delete(k));
     let budget = S.cfg.renderPages;
     const done = new Set();
     const one = async (url, isHome) => {
@@ -2736,5 +2756,5 @@ const CDF = (() => {
     return { html: document.documentElement.outerHTML + '<div>' + extra.join('') + '</div>', url: location.href };
   }
 
-  return { scan, extractPage, isBlocked, score, MODES, WORKERS, SOC_KEYS, hasContacts, hasLinks, statusOf, chromeRenderer, mxChecker, setFetch, version: '3.8.21' };
+  return { scan, extractPage, isBlocked, score, MODES, WORKERS, SOC_KEYS, hasContacts, hasLinks, statusOf, chromeRenderer, mxChecker, setFetch, version: '3.8.22' };
 })();

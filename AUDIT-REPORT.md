@@ -465,3 +465,14 @@ User report: both sites show their contact details from the homepage, the tool g
 - Checks: JS email tests, hiding-method negatives and mocks unchanged.
 - Regression (v3.8.20 then v3.8.21), 63 domains: found emails identical except businesstoday.in (+7) and properstar.in (crawler alone: "Bot protection" instead of "No contacts"); bl.takeshobo.co.jp, 47news.jp and gettingsmart.com (ask@ when the privacy page is reached - v3.8.20 the same) vary run to run.
 - Seen, not changed: indiatoday.in takes a news story whose address contains "contact-monitoring" as its contact page (same in v3.8.20).
+
+## AC. v3.8.22 wowpe.in: contact form "Check manually", email and phone low confidence
+
+User report (Smart mode): wowpe.in shows `support@enantech.in` and the phone faded (low confidence), the form "Check manually", although the footer links "Contact Us" -> `wowpe.in/ContactUs` (form, Sales@ / Support@ / hr@wowpe.in, phone, WhatsApp). v3.8.20 gives the same.
+
+- **Cause:** wowpe.in is an Angular app: every address answers 200 with the same empty shell. With no links in the shell, the tool tried its own guesses; `/contactus` (lower case) answered the shell and was taken as the contact page ("built by JavaScript - check manually"). The browser tab then opened `/contactus` - blank in the app (route not found) - so no form and no contact-page emails; only the footer, where the email is another domain in plain text and the phone a bare number (low confidence). The real link `/ContactUs` found in the browser was never opened: URL keys ignore case, so it counted as already visited.
+- **Fix:** a guessed address (not a link or sitemap entry of the site) whose answer is the homepage's own response - the same bytes, or on an app shell the same title and within 0.5% of its size - is not a page and not the contact page. Those addresses are released when the browser tab reads the site, so the links the browser sees (`/ContactUs`) are opened.
+- Result (Smart / Deep, tested with the pages saved from a real browser): Found, contact page `/ContactUs`, form Yes, `sales@wowpe.in` (BEST), `support@wowpe.in`, `support@enantech.in`, phone and WhatsApp full confidence. Fast mode (no browser): "No contacts", "Site is built by JavaScript - use Smart / Deep mode" (was a guessed contact page that is blank in a browser). `hr@wowpe.in` is left out as a careers address when better ones exist (unchanged rule).
+- First draft also dropped real links whose shell differs little from the homepage (a1growth.jp/contact, 0.5%): limited to guessed addresses.
+- Checks: JS email tests, hiding-method negatives and mocks unchanged; properstar.in browser test unchanged (Found, HubSpot form).
+- Regression (v3.8.20 then v3.8.22), 64 domains: found emails identical except businesstoday.in (+7, v3.8.21), properstar.in and wowpe.in without a browser (above); legeforeningen.no, bl.takeshobo.co.jp, sfrrj.umin.jp, trky.jp and 47news.jp vary run to run.
